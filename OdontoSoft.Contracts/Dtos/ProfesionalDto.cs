@@ -28,6 +28,7 @@ namespace OdontoSoft.Contracts.Dtos
       LocalidadId = profesional.LocalidadId;
       Email = profesional.Email;
       Cuit = profesional.Cuit;
+      UsuarioId = profesional.UsuarioId;
     }
     public int Id { get; set; }
     public string? Nombre { get; set; }
@@ -47,6 +48,13 @@ namespace OdontoSoft.Contracts.Dtos
     public string? Email { get; set; }
     public string? Cuit { get; set; }
 
+    /// <summary>
+    /// Id del usuario de la base de identidad (`odontosoft_auth`) al que
+    /// corresponde este profesional. Sin FK: es otra base de datos.
+    /// Null = el profesional no tiene cuenta de usuario.
+    /// </summary>
+    public int? UsuarioId { get; set; }
+
     // Kept indefinitely until OdontoSoft.Web is deprecated or migrated
     // to OdontoSoft.API. En la API ya se reemplaza por AutoMapper; este
     // mapping manual sigue siendo necesario para que el MVC legacy
@@ -63,6 +71,7 @@ namespace OdontoSoft.Contracts.Dtos
       profesional.LocalidadId = LocalidadId;
       profesional.Email = Email;
       profesional.Cuit = Cuit;
+      profesional.UsuarioId = UsuarioId;
     }
   }
 }

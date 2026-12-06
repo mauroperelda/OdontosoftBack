@@ -22,16 +22,37 @@ public class ApplicationProfile : Profile
   public ApplicationProfile()
   {
     // ── Paciente ─────────────────────────────────────────────
+    // ObraSocial (la navegación) se ignora: la relación con el catálogo
+    // va por ObraSocialId. El nombre (ObraSocialNombre) sí se copia, es
+    // una columna de texto en el paciente para poder mostrarlo sin Include.
     CreateMap<PacienteDto, Paciente>()
       .ForMember(d => d.DomicilioNumero, o => o.MapFrom(s => s.DomicilioNumero))
-      .ForMember(d => d.Telefono, o => o.MapFrom(s => s.Telefono));
+      .ForMember(d => d.Telefono, o => o.MapFrom(s => s.Telefono))
+      .ForMember(d => d.ObraSocial, o => o.Ignore());
+
+    // ── Obra social ──────────────────────────────────────────
+    // OJO: en AutoMapper 16 CreateMap es UNIDIRECCIONAL. El mapa
+    // DTO → Entity no alcanza para el GET (que devuelve la entidad
+    // mapeada al DTO), así que se registran los dos sentidos.
+    // (En Paciente el sentido Entity → DTO funciona por el constructor
+    // PacienteDto(Paciente), no por un type map.)
+    CreateMap<ObraSocialDto, ObraSocial>();
+    CreateMap<ObraSocial, ObraSocialDto>();
 
     // ── Profesional ──────────────────────────────────────────
     // ProfesionalDto.MapDtoToProfesional(profesional) tiene un
     // nombre confuso (en realidad mapea a Profesional). Lo preservamos
     // con la misma forma: DomicilioCalle → entity.Domicilio.
+    //
+    // Provincia/Localidad se ignoran a propósito: en el DTO son strings
+    // (los nombres que ya vienen resueltos) y en la entidad son
+    // navegaciones. Sin el Ignore, AutoMapper los mapea de string a
+    // entidad y en un Update pisa la navegación por un objeto vacío.
+    // La relación se resuelve por ProvinciaId / LocalidadId.
     CreateMap<ProfesionalDto, Profesional>()
-      .ForMember(d => d.Domicilio, o => o.MapFrom(s => s.DomicilioCalle));
+      .ForMember(d => d.Domicilio, o => o.MapFrom(s => s.DomicilioCalle))
+      .ForMember(d => d.Provincia, o => o.Ignore())
+      .ForMember(d => d.Localidad, o => o.Ignore());
 
     // ── Turno ────────────────────────────────────────────────
     // TurnoDto → Turno: la VM tiene campos expandidos (PacienteObj,

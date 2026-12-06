@@ -97,6 +97,68 @@ public class ApplicationProfileTests
   }
 
   [Fact]
+  public void Profesional_ViewModelToEntity_MapsUsuarioId()
+  {
+    var mapper = CreateMapper();
+    var vm = new ProfesionalDto
+    {
+      Nombre = "Ana",
+      Apellido = "Gómez",
+      Dni = "22222222",
+      UsuarioId = 7,
+    };
+
+    var entity = mapper.Map<Profesional>(vm);
+
+    entity.UsuarioId.Should().Be(7,
+      "UsuarioId es el lazo con el usuario de la base de identidad.");
+  }
+
+  [Fact]
+  public void Profesional_EntityToViewModel_MapsUsuarioId()
+  {
+    var mapper = CreateMapper();
+    var entity = new Profesional
+    {
+      Nombre = "Ana",
+      Apellido = "Gómez",
+      Dni = "22222222",
+      UsuarioId = 7,
+    };
+
+    var vm = mapper.Map<ProfesionalDto>(entity);
+
+    vm.UsuarioId.Should().Be(7);
+  }
+
+  [Fact]
+  public void Profesional_ViewModelToEntity_NoCreaNavegacionesVacias()
+  {
+    // En el DTO, Provincia/Localidad son strings (los nombres ya resueltos);
+    // en la entidad son navegaciones. Si AutoMapper los mapea de string a
+    // entidad, en un Update pisa la navegación por un objeto vacío y EF
+    // intenta guardar una Provincia nueva. La relación va por ProvinciaId.
+    var mapper = CreateMapper();
+    var vm = new ProfesionalDto
+    {
+      Nombre = "Ana",
+      Apellido = "Gómez",
+      Dni = "22222222",
+      Provincia = "CABA",
+      Localidad = "Córdoba",
+      ProvinciaId = 3,
+      LocalidadId = 9,
+    };
+
+    var entity = mapper.Map<Profesional>(vm);
+
+    entity.Provincia.Should().BeNull();
+    entity.Localidad.Should().BeNull();
+    entity.ProvinciaId.Should().Be(3);
+    entity.LocalidadId.Should().Be(9);
+  }
+
+  [Fact]
   public void PresupuestoDetalle_ViewModelToEntity_CalculatesSubtotal()
   {
     var mapper = CreateMapper();
@@ -138,6 +200,86 @@ public class ApplicationProfileTests
   }
 
   [Fact]
+  public void ObraSocial_ViewModelToEntity_CopiesFields()
+  {
+    var mapper = CreateMapper();
+    var dto = new ObraSocialDto
+    {
+      Id = 3,
+      Nombre = "Swiss Medical",
+    };
+
+    var entity = mapper.Map<ObraSocial>(dto);
+
+    entity.Id.Should().Be(3);
+    entity.Nombre.Should().Be("Swiss Medical");
+  }
+
+  [Fact]
+  public void ObraSocial_EntityToViewModel_CopiesFields()
+  {
+    // El sentido Entity → DTO de ObraSocial usa un type map propio: en
+    // AutoMapper 16 CreateMap es unidireccional y sin este mapa el GET
+    // /api/obraSocial/GetAll explota al construir el plan de mapeo.
+    var mapper = CreateMapper();
+    var entity = new ObraSocial
+    {
+      Id = 3,
+      Nombre = "Swiss Medical",
+    };
+
+    var dto = mapper.Map<ObraSocialDto>(entity);
+
+    dto.Id.Should().Be(3);
+    dto.Nombre.Should().Be("Swiss Medical");
+  }
+
+  [Fact]
+  public void Paciente_ViewModelToEntity_CopiesObraSocialFields()
+  {
+    var mapper = CreateMapper();
+    var vm = new PacienteDto
+    {
+      Nombre = "Lucía",
+      Apellido = "Fernández",
+      Dni = "11111111",
+      TieneObraSocial = true,
+      ObraSocialId = 2,
+      ObraSocialNombre = "Swiss Medical",
+    };
+
+    var entity = mapper.Map<Paciente>(vm);
+
+    entity.TieneObraSocial.Should().BeTrue();
+    entity.ObraSocialId.Should().Be(2);
+    entity.ObraSocialNombre.Should().Be("Swiss Medical");
+  }
+
+  [Fact]
+  public void Paciente_EntityToViewModel_CopiesObraSocialFields()
+  {
+    // El sentido Entity → DTO de Paciente va por el constructor
+    // PacienteDto(Paciente), no por un type map: si se olvida copiar un
+    // campo ahí, el front lo recibe vacío.
+    var mapper = CreateMapper();
+    var entity = new Paciente
+    {
+      Nombre = "Lucía",
+      Apellido = "Fernández",
+      Dni = "11111111",
+      TieneObraSocial = true,
+      ObraSocialId = 2,
+      ObraSocialNombre = "Swiss Medical",
+    };
+
+    var vm = mapper.Map<PacienteDto>(entity);
+
+    vm.TieneObraSocial.Should().BeTrue();
+    vm.ObraSocialId.Should().Be(2);
+    vm.ObraSocialNombre.Should().Be("Swiss Medical");
+  }
+
+  [Fact]
   public void Mapper_ConfigurationIsValid_NoMissingMappings()
   {
     // Este test validaba una MapperConfiguration VACÍA (un no-op que nunca
@@ -165,6 +307,7 @@ public class ApplicationProfileTests
     mapper.Map<HistoriaClinica>(new HistoriaClinicaDto()).Should().NotBeNull();
     mapper.Map<OdontogramaPieza>(new OdontogramaPiezaDto()).Should().NotBeNull();
     mapper.Map<Ubicacion>(new UbicacionDto()).Should().NotBeNull();
+    mapper.Map<ObraSocial>(new ObraSocialDto()).Should().NotBeNull();
   }
 
   [Fact]

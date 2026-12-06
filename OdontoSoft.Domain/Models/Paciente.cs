@@ -29,6 +29,18 @@ namespace OdontoSoft.Domain.Models
     public Localidad? Localidad { get; set; }
     public string? Email { get; set; }
 
+    // ── Obra social ─────────────────────────────────────────────
+    // El paciente puede tener o no obra social (TieneObraSocial).
+    // Cuando la tiene, se vincula con el catálogo (ObraSocialId) y además
+    // se guarda el nombre como texto: si la obra social se carga a mano
+    // (porque no está en el catálogo) el nombre sigue siendo el que
+    // escribió el usuario. El nombre denormalizado evita depender de un
+    // Include para poder mostrarlo.
+    public bool TieneObraSocial { get; set; }
+    public int? ObraSocialId { get; set; }
+    public ObraSocial? ObraSocial { get; set; }
+    public string? ObraSocialNombre { get; set; }
+
     public override string ToString()
     {
       return $"{Apellido}, {Nombre}";

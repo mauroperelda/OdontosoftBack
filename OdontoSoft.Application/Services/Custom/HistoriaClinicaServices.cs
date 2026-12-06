@@ -41,7 +41,11 @@ public partial class HistoriaClinicaServices
     if (hc == null) return UpsertResult.Fail("Historia clínica no encontrada.");
 
     vm.Id = id;
+    // El paciente NO se reasigna en un update: se conserva el original.
+    // El front puede mandar el payload sin PacienteId.
+    var pacienteId = hc.PacienteId;
     vm.MapDtoToHistoriaClinica(hc);
+    hc.PacienteId = pacienteId;
     _unitOfWork.HistoriaClinicaRepository.Upsert(hc);
     _unitOfWork.Save();
     return UpsertResult.Created(hc.Id);

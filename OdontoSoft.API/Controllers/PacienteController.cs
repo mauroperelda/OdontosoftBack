@@ -71,6 +71,11 @@ namespace OdontoSoft.API.Controllers
       var dniCheck = await _pacienteServices.ValidarDniUnicoAsync(vm.Dni);
       if (!dniCheck.IsSuccess) return BadRequest(dniCheck);
 
+      // Normaliza el dato de obra social (limpia si no tiene, resuelve el
+      // nombre desde el catálogo y valida que no quede vacío).
+      var obraSocialCheck = _pacienteServices.NormalizarObraSocial(vm);
+      if (!obraSocialCheck.IsSuccess) return BadRequest(obraSocialCheck);
+
       var paciente = _mapper.Map<Paciente>(vm);
       _unitOfWork.PacienteRepository.Add(paciente);
       _unitOfWork.Save();
@@ -86,6 +91,9 @@ namespace OdontoSoft.API.Controllers
 
       var dniCheck = await _pacienteServices.ValidarDniUnicoAsync(vm.Dni, excludePacienteId: id);
       if (!dniCheck.IsSuccess) return BadRequest(dniCheck);
+
+      var obraSocialCheck = _pacienteServices.NormalizarObraSocial(vm);
+      if (!obraSocialCheck.IsSuccess) return BadRequest(obraSocialCheck);
 
       vm.Id = id;
       _mapper.Map(vm, paciente);

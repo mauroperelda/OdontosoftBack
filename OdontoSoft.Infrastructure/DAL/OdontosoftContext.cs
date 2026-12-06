@@ -1,12 +1,17 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 //using MedveCore.Entities.Base;
 using Mauro.Entities.Base;
 using Mauro.RepositoryPattern.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.Extensions.Logging;
 using OdontoSoft.Application.Abstractions;
+using OdontoSoft.Domain.Models;
 using OdontoSoft.Infrastructure.DAL.Generic;
 
 namespace OdontoSoft.Infrastructure.DAL
@@ -45,6 +50,35 @@ namespace OdontoSoft.Infrastructure.DAL
       // con los FKs generados). Si en el futuro hace falta, escribir una versiÃ³n
       // snake_case-aware: SetTableName(SnakeCase(entity.DisplayName())).
       modelBuilder.Seed();
+
+      // Un profesional puede estar vinculado como máximo a un usuario de la
+      // base de identidad. El índice es único sobre una columna nullable:
+      // en PostgreSQL eso permite N profesionales sin usuario (usuario_id
+      // NULL) y a la vez impide que dos profesionales apunten al mismo login.
+      modelBuilder.Entity<Profesional>()
+        .HasIndex(x => x.UsuarioId)
+        .IsUnique()
+        .HasDatabaseName("ux_profesional_usuario_id");
+
+      // Las grillas de la anamnesis (antecedentes médicos, otros antecedentes,
+      // síntomas, examen clínico) se guardan como jsonb: una columna por
+      // grilla en vez de 40 columnas booleanas.
+      //
+      // Dictionary implementa IEnumerable, así que por convención EF los
+      // interpreta como navegaciones y el model falla al armarse. Hay que
+      // declararlos explícitamente como propiedades escalares.
+      //
+      // Además, el tipo Dictionary no lo mapea ningún provider por defecto
+      // (Npgsql necesita el opt-in de json dinámico y el provider InMemory
+      // de los tests no lo soporta), así que se serializa a JSON con un
+      // value converter. La columna sigue siendo jsonb.
+      ConfigurarGrilla(modelBuilder.Entity<HistoriaClinica>().Property(x => x.AntecedentesMedicosGrid));
+      ConfigurarGrilla(modelBuilder.Entity<HistoriaClinica>().Property(x => x.OtrosAntecedentesRespuestas));
+      ConfigurarGrilla(modelBuilder.Entity<HistoriaClinica>().Property(x => x.Sintomas));
+      ConfigurarGrilla(modelBuilder.Entity<HistoriaClinica>().Property(x => x.Dificultad));
+      ConfigurarGrilla(modelBuilder.Entity<HistoriaClinica>().Property(x => x.Anormalidad));
+      ConfigurarGrilla(modelBuilder.Entity<HistoriaClinica>().Property(x => x.Lesiones));
+
       base.OnModelCreating(modelBuilder);
     }
 
@@ -104,5 +138,34 @@ namespace OdontoSoft.Infrastructure.DAL
       }
     }
     partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+
+    // ── Grillas de la anamnesis (jsonb) ─────────────────────────
+    // Serializa un Dictionary<string, bool?> a JSON para persistirlo en una
+    // columna jsonb. El comparer hace que EF detecte los cambios del
+    // dictionary (son mutables: si no, no los ve).
+    private static readonly JsonSerializerOptions GrillaJson = new JsonSerializerOptions();
+
+    private static readonly ValueComparer<Dictionary<string, bool?>> GrillaComparer =
+      new ValueComparer<Dictionary<string, bool?>>(
+        (a, b) => a != null && b != null && a.Count == b.Count
+          && a.All(kv => b.ContainsKey(kv.Key) && b[kv.Key] == kv.Value),
+        a => a == null
+          ? 0
+          : a.Aggregate(17, (h, kv) => HashCode.Combine(h, kv.Key.GetHashCode(), kv.Value.GetHashCode())),
+        a => a == null ? new Dictionary<string, bool?>() : new Dictionary<string, bool?>(a));
+
+    private static void ConfigurarGrilla(
+      PropertyBuilder<Dictionary<string, bool?>> property)
+    {
+      property
+        .HasConversion<string?>(
+          v => JsonSerializer.Serialize(v, GrillaJson),
+          v => string.IsNullOrWhiteSpace(v)
+            ? new Dictionary<string, bool?>()
+            : JsonSerializer.Deserialize<Dictionary<string, bool?>>(v, GrillaJson)
+              ?? new Dictionary<string, bool?>(),
+          GrillaComparer)
+        .HasColumnType("jsonb");
+    }
   }
 }

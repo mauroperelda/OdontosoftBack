@@ -21,6 +21,17 @@ public interface IPacienteRepository
   Task<bool> Delete(int id);
 }
 
+public interface IObraSocialRepository
+{
+  ObraSocial? GetById(int id);
+  IQueryable<ObraSocial> All();
+  IQueryable<ObraSocial> GetAllEnabled();
+  IQueryable<ObraSocial> GetAllEnabled(int currentId);
+  bool Add(ObraSocial entity);
+  bool Upsert(ObraSocial entity);
+  Task<bool> Delete(int id);
+}
+
 public interface IProfesionalRepository
 {
   OdontoSoft.Domain.Models.Profesional? GetById(int id);
@@ -30,6 +41,13 @@ public interface IProfesionalRepository
   bool Add(OdontoSoft.Domain.Models.Profesional entity);
   bool Upsert(OdontoSoft.Domain.Models.Profesional entity);
   Task<bool> Delete(int id);
+
+  /// <summary>
+  /// Devuelve el profesional vinculado al usuario de la base de identidad
+  /// (columna `profesional.usuario_id`), o null si ese usuario todavía no
+  /// tiene un profesional asociado.
+  /// </summary>
+  OdontoSoft.Domain.Models.Profesional? GetByUsuarioId(int usuarioId);
 }
 
 public interface ITurnoRepository

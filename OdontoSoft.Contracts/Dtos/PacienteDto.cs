@@ -30,6 +30,9 @@ namespace OdontoSoft.Contracts.Dtos
       //Localidad = paciente.Localidad;
       LocalidadId = paciente.LocalidadId;
       Email = paciente.Email;
+      TieneObraSocial = paciente.TieneObraSocial;
+      ObraSocialId = paciente.ObraSocialId;
+      ObraSocialNombre = paciente.ObraSocialNombre;
     }
     public int Id { get; set; }
     public string? Nombre { get; set; }
@@ -48,6 +51,15 @@ namespace OdontoSoft.Contracts.Dtos
     public int? LocalidadId { get; set; }
     public string? Localidad { get; set; }
     public string? Email { get; set; }
+
+    // ── Obra social ─────────────────────────────────────────────
+    // TieneObraSocial es el flag que el front manda (tiene / no tiene).
+    // ObraSocialId apunta al catálogo (nullable: puede no haber match).
+    // ObraSocialNombre es el texto con el nombre, que se guarda siempre
+    // para poder mostrarlo sin depender de un Include de la navegación.
+    public bool TieneObraSocial { get; set; }
+    public int? ObraSocialId { get; set; }
+    public string? ObraSocialNombre { get; set; }
     //public string NombreCompleto { get; set; }
 
     // Kept indefinitely until OdontoSoft.Web is deprecated or migrated

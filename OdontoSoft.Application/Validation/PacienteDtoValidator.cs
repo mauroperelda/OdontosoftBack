@@ -30,5 +30,11 @@ public class PacienteDtoValidator : AbstractValidator<PacienteDto>
     RuleFor(x => x.Email)
       .EmailAddress().WithMessage("El email no tiene un formato válido.")
       .When(x => !string.IsNullOrWhiteSpace(x.Email));
+
+    // Si el paciente tiene obra social, hay que indicar cuál: con el id del
+    // catálogo o con el nombre (carga manual).
+    RuleFor(x => x.ObraSocialNombre)
+      .NotEmpty().WithMessage("Indicá la obra social del paciente.")
+      .When(x => x.TieneObraSocial && x.ObraSocialId == null);
   }
 }

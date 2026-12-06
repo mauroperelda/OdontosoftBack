@@ -11,6 +11,7 @@ namespace OdontoSoft.Infrastructure.DAL
     public virtual DbSet<ImagenPaciente> ImagenPaciente { get; set; }
     public virtual DbSet<Localidad> Localidad { get; set; }
     public virtual DbSet<OdontogramaPieza> OdontogramaPieza { get; set; }
+    public virtual DbSet<ObraSocial> ObraSocial { get; set; }
     public virtual DbSet<Paciente> Paciente { get; set; }
     public virtual DbSet<Pago> Pago { get; set; }
     public virtual DbSet<Periodontograma> Periodontograma { get; set; }

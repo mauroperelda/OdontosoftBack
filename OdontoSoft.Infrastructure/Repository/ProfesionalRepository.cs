@@ -29,6 +29,16 @@ namespace OdontoSoft.Infrastructure.Repository
           .OrderBy(x => x.Apellido);
     }
 
+    /// <summary>
+    /// Profesional vinculado a un usuario de la base de identidad.
+    /// La columna `usuario_id` no tiene FK (la identidad vive en otra base),
+    /// así que el vínculo se resuelve por el id y no por el motor.
+    /// </summary>
+    public Profesional? GetByUsuarioId(int usuarioId)
+    {
+      return All().FirstOrDefault(x => x.UsuarioId == usuarioId);
+    }
+
 
     /*Ejemplo de nuevos mÃ©todos - Recuerde ademas modificar la interfaz IProvinciaRepository*/
 

@@ -22,6 +22,7 @@ public interface IUnitOfWork
   IImagenPacienteRepository ImagenPacienteRepository { get; }
   ILocalidadRepository LocalidadRepository { get; }
   IProvinciaRepository ProvinciaRepository { get; }
+  IObraSocialRepository ObraSocialRepository { get; }
   ITratamientoRepository TratamientoRepository { get; }
   ITratamientoPrecioRepository TratamientoPrecioRepository { get; }
   IFichaTratamientoRepository FichaTratamientoRepository { get; }

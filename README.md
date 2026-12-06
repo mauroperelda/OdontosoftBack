@@ -266,10 +266,40 @@ Los datos del usuario que audita se obtienen de `IAuthenticatedUser`, que en `Od
 - Columnas `datetime` configuradas explícitamente; longitudes máximas en strings.
 - Índices únicos: `User.Username` (implícito), `User.Email`, `Rol.Codigo`, `Permiso.Codigo`, `RolPermiso(RolId, PermisoId)`, `UsuarioRol(UsuarioId, RolId)`.
 - Migrations versionadas en `ApiGetToken\Migrations\` y `OdontoSoft.Data\Migrations\`.
+- **Grillas jsonb**: las grillas de la anamnesis (`Dictionary<string, bool?>`) se
+  persisten en columnas `jsonb` con un **value converter** (serializa a JSON).
+  Sin el converter EF no las mapea: `Dictionary` implementa `IEnumerable`, así
+  que por convención se interpretan como navegaciones, y además ningún
+  provider lo soporta nativamente (Npgsql exige el opt-in de json dinámico y
+  el provider InMemory de los tests no lo soporta).
 
 ### 6.5. Modelo de dominio (entidades principales)
 
-`Paciente`, `Profesional`, `Localidad`, `Provincia`, `Tratamiento`, `TratamientoPrecio`, `Ubicacion`, `Turno`, `EstadoTurno`, `FichaTratamiento`, `OdontogramaPieza`, `Periodontograma`, `PeriodontogramaPieza`, `HistoriaClinica`, `Presupuesto`, `PresupuestoDetalle`, `Pago`, `ImagenPaciente`.
+`Paciente`, `Profesional`, `Localidad`, `Provincia`, `ObraSocial`, `Tratamiento`, `TratamientoPrecio`, `Ubicacion`, `Turno`, `EstadoTurno`, `FichaTratamiento`, `OdontogramaPieza`, `Periodontograma`, `PeriodontogramaPieza`, `HistoriaClinica`, `Presupuesto`, `PresupuestoDetalle`, `Pago`, `ImagenPaciente`.
+
+`ObraSocial` es el catálogo de obras sociales: `Paciente` la referencia por
+`ObraSocialId` (FK nullable, `DeleteBehavior.Restrict`) y además guarda el
+nombre desnormalizado en `ObraSocialNombre`, para poder mostrarlo sin
+depender de un `Include` de la navegación y para soportar la carga manual(una obra social que el usuario escribe y no existe en el catálogo). El
+flag `TieneObraSocial` del paciente indica si tiene o no.
+
+`HistoriaClinica` guarda la anamnesis. Además de los 4 textos libres
+(`Alergias`, `Medicamentos`, `AntecedentesMedicos`, `Observaciones`), tiene
+las grillas del formulario:
+
+| Columna                          | Tipo   | Contenido                                                        |
+| -------------------------------- | ------ | ---------------------------------------------------------------- |
+| `antecedentes_medicos_grid`     | jsonb  | grilla de 24 antecedentes (key → marcado)                        |
+| `interrogatorio_completo`       | bool   | se repasó la grilla entera con el paciente                      |
+| `otros_antecedentes_respuestas` | jsonb  | 6 preguntas sí/no                                                |
+| `sintomas`                       | jsonb  | dolor, sangrado de encías, pus                                   |
+| `dificultad`                     | jsonb  | hablar / masticar / abrir la boca / tragar                       |
+| `anormalidad`                    | jsonb  | labios, lengua, paladar, piso de la boca, carrillos              |
+| `lesiones`                       | jsonb  | manchas, abultamientos, ulceraciones, ampollas                   |
+| `firma_base64` / `firma_fecha`  | text   | firma del paciente (PNG en base64) y fecha                       |
+
+En las grillas la **key ausente = "sin consignar"**; `true` = Sí / marcado y
+`false` = No.
 
 ---
 
@@ -293,6 +323,7 @@ Todos los controllers están bajo `[Authorize]` y exponen operaciones CRUD + end
 | `LocalidadController` / `ProvinciaController`            | `/api/localidad` `/api/provincia` | Geo-data, con importador externo vía `HttpClient`                                                                      |
 | `UbicacionController`                                    | `/api/ubicacion`                  | Ubicaciones del consultorio                                                                                            |
 | `EstadoTurnoController`                                  | `/api/estadoturno`                | Estados configurables de un turno                                                                                      |
+| `ObraSocialController`                                   | `/api/obrasocial`                 | Catálogo de obras sociales: `GetAll`, `GetById/{id}`, `Create`, `Update/{id}`, `Delete/{id}`                           |
 
 > **Fase 4**: la lógica de negocio se movió de los controllers a la capa `OdontoSoft.Services` (`PresupuestoServices`, `TurnoServices`, `PacienteServices`, etc.). Los controllers son ahora "thin" — reciben el VM, llaman al service, traducen el `ServiceResult` a `IActionResult`.
 

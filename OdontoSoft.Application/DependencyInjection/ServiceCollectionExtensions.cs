@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
     services.AddScoped<IFichaTratamientoServices, FichaTratamientoServices>();
     services.AddScoped<IHistoriaClinicaServices, HistoriaClinicaServices>();
     services.AddScoped<IOdontogramaPiezaServices, OdontogramaPiezaServices>();
+    services.AddScoped<IObraSocialServices, ObraSocialServices>();
     services.AddScoped<IPacienteServices, PacienteServices>();
     services.AddScoped<IPagoServices, PagoServices>();
     services.AddScoped<IPeriodontogramaServices, PeriodontogramaServices>();
