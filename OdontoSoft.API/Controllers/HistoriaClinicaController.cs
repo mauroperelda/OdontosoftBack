@@ -1,7 +1,10 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Globalization;
 using OdontoSoft.Infrastructure.Http;
+using OdontoSoft.Application.Abstractions;
 using OdontoSoft.Application.Abstractions.Persistence;
+using OdontoSoft.API.Pdf;
 using OdontoSoft.Domain.Models;
 using OdontoSoft.Contracts.Dtos;
 using OdontoSoft.Application.Services;
@@ -16,13 +19,16 @@ namespace OdontoSoft.API.Controllers
   {
     private readonly IUnitOfWork _unitOfWork;
     private readonly IHistoriaClinicaServices _historiaClinicaServices;
+    private readonly ICurrentUser _currentUser;
 
     public HistoriaClinicaController(
       IUnitOfWork unitOfWork,
-      IHistoriaClinicaServices historiaClinicaServices)
+      IHistoriaClinicaServices historiaClinicaServices,
+      ICurrentUser currentUser)
     {
       _unitOfWork = unitOfWork;
       _historiaClinicaServices = historiaClinicaServices;
+      _currentUser = currentUser;
     }
 
     // GET api/historiaclinica
@@ -85,6 +91,46 @@ namespace OdontoSoft.API.Controllers
       _unitOfWork.HistoriaClinicaRepository.Delete(id);
       _unitOfWork.Save();
       return NoContent();
+    }
+
+    // GET api/historiaclinica/Pdf/5
+    // Descarga la historia clínica del paciente en PDF (QuestPDF).
+    // Opcionalmente se puede indicar la ubicación (consultorio) que va en
+    // el encabezado; si no, se usa la primera habilitada.
+    [HttpGet("Pdf/{id}")]
+    public IActionResult DescargarPdf(int id, [FromQuery] int? ubicacionId)
+    {
+      var hc = _unitOfWork.HistoriaClinicaRepository.GetHistoriaClinicaById(id);
+      if (hc == null) return ApiErrorResponse.NotFound("Historia clínica no encontrada.");
+
+      var ubicacion = ubicacionId.HasValue
+        ? _unitOfWork.UbicacionRepository.GetById(ubicacionId.Value)
+        : _unitOfWork.UbicacionRepository.GetAllEnabled().OrderBy(u => u.Id).FirstOrDefault();
+
+      var bytes = HistoriaClinicaPdfBuilder.Build(
+        hc, hc.Paciente, ubicacion, _currentUser.UserName, DateTime.Now);
+
+      var nombre = $"HistoriaClinica-{Sanear(hc.Paciente?.Apellido)}-{Sanear(hc.Paciente?.Nombre)}-{DateTime.Now:yyyyMMdd-HHmm}.pdf";
+      return File(bytes, "application/pdf", nombre);
+    }
+
+    // Deja el nombre de archivo sin acentos ni caracteres especiales: el
+    // header Content-Disposition no los soporta.
+    private static string Sanear(string? texto)
+    {
+      if (string.IsNullOrWhiteSpace(texto)) return "paciente";
+      var chars = texto.Trim().Normalize(System.Text.NormalizationForm.FormD);
+      var builder = new System.Text.StringBuilder();
+      foreach (var ch in chars)
+      {
+        if (CharUnicodeInfo.GetUnicodeCategory(ch) != UnicodeCategory.NonSpacingMark)
+          builder.Append(ch);
+      }
+      return builder.ToString()
+        .Replace(" ", "")
+        .Replace("ñ", "n").Replace("Ñ", "N")
+        .Replace("á", "a").Replace("é", "e").Replace("í", "i").Replace("ó", "o").Replace("ú", "u")
+        .Replace("Á", "A").Replace("É", "E").Replace("Í", "I").Replace("Ó", "O").Replace("Ú", "U");
     }
 
     // -- ODONTOGRAMA ------------------------------------------------------------

@@ -53,6 +53,17 @@ try
   builder.Services.AddOdontoSoftData(builder.Configuration);
   builder.Services.AddOdontoSoftApplication();
   builder.Services.AddOdontoSoftWeb();
+  // Canal de WhatsApp (Cloud API de Meta o modo log).
+  builder.Services.AddOdontoSoftNotifications(builder.Configuration);
+  // Worker en background: manda los recordatorios de los turnos (outbox).
+  builder.Services.AddHostedService<OdontoSoft.API.Workers.WhatsAppNotificationWorker>();
+
+// -- QuestPDF (historia clínica en PDF) ------------------------------------
+// Licencia Community: gratuita mientras los ingresos anuales de la
+// organización sean menores a USD 1M. Si el proyecto crece, hay que pasar a
+// LicenseType.Organization (o comprar una licencia) — QuestPDF falla al
+// generar el documento si no se declara el tipo de licencia.
+QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 
   // -- Auth JWT (comparte Key/Issuer/Audience con ApiGetToken) ------------------
   var jwtKey = builder.Configuration["Jwt:Key"]!;
@@ -151,7 +162,10 @@ try
   // -- Form options (multipart upload de imÃ¡genes de pacientes) -------------------
   builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
   {
-    options.MultipartBodyLengthLimit = 10 * 1024 * 1024; // 10 MB
+    // El request puede traer varios archivos: 60 MB en total (los PDF
+    // clínicos pueden ser grandes; el límite por tipo de archivo lo valida
+    // el controller).
+    options.MultipartBodyLengthLimit = 60 * 1024 * 1024; // 60 MB
     options.ValueLengthLimit = 10 * 1024 * 1024;
   });
 

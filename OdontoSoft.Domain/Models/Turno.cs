@@ -28,5 +28,19 @@ namespace OdontoSoft.Domain.Models
     public int? UbicacionId { get; set; }
     public Ubicacion? Ubicacion { get; set; }
 
+    // Sobreturno: se agenda en un horario ya ocupado (el profesional tiene
+    // otro turno a la misma hora). La validación de conflicto de horario
+    // la ignora cuando este flag está activo.
+    public bool EsSobreturno { get; set; }
+
+    // El paciente pidió que se le mande un recordatorio de WhatsApp 24 h
+    // antes del turno. Es sólo la intención: el envío real lo hace el
+    // worker a partir de la fila en la outbox (notificacion_turno).
+    public bool EnviarRecordatorioWhatsApp { get; set; }
+
+    // Avisos de WhatsApp de este turno. Se usa para saber si el paciente
+    // confirmó desde su teléfono (notificacion_turno.confirmado_en).
+    public ICollection<NotificacionTurno> Notificaciones { get; set; } = new List<NotificacionTurno>();
+
   }
 }

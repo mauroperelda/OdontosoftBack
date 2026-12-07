@@ -38,6 +38,10 @@ namespace OdontoSoft.Contracts.Dtos
       UbicacionId = turno.UbicacionId;
       UbicacionObj = turno.Ubicacion;
       Ubicacion = turno.Ubicacion?.Nombre;
+      EsSobreturno = turno.EsSobreturno;
+      EnviarRecordatorioWhatsApp = turno.EnviarRecordatorioWhatsApp;
+      // El paciente confirmó respondiendo el WhatsApp (no desde la app).
+      ConfirmadoPorWhatsApp = turno.Notificaciones?.Any(n => n.ConfirmadoEn != null) ?? false;
     }
     //[BindNever]
     public int Id { get; set; }
@@ -66,6 +70,25 @@ namespace OdontoSoft.Contracts.Dtos
     public string? Ubicacion { get; set; }
     public Ubicacion? UbicacionObj { get; set; }
 
+    /// <summary>
+    /// El turno se agenda en un horario ya ocupado (sobreturno). Si es true,
+    /// la validación de conflicto de horario del profesional no bloquea el alta.
+    /// </summary>
+    public bool EsSobreturno { get; set; }
+
+    /// <summary>
+    /// El paciente pidió recordatorio por WhatsApp 24 h antes. El back no
+    /// manda el mensaje en el request: deja una fila pendiente en la outbox
+    /// y el worker la envía.
+    /// </summary>
+    public bool EnviarRecordatorioWhatsApp { get; set; }
+
+    /// <summary>
+    /// True si el paciente confirmó el turno respondiendo el WhatsApp del
+    /// recordatorio (no desde la app).
+    /// </summary>
+    public bool ConfirmadoPorWhatsApp { get; set; }
+
     public void MapDtoToTurno(Turno turno)
     {
       turno.PacienteId = PacienteId;
@@ -78,6 +101,8 @@ namespace OdontoSoft.Contracts.Dtos
       turno.EstadoTurnoId = EstadoTurnoId;
       // Normalizamos 0 → null para no guardar un FK inválido.
       turno.UbicacionId = (UbicacionId == 0) ? null : UbicacionId;
+      turno.EsSobreturno = EsSobreturno;
+      turno.EnviarRecordatorioWhatsApp = EnviarRecordatorioWhatsApp;
     }
   }
 }

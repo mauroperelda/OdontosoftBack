@@ -52,6 +52,7 @@ namespace OdontoSoft.Infrastructure.Repository
     {
       return All()
               .Include(x => x.Paciente)
+                  .ThenInclude(p => p.Localidad)
               .Include(x => x.OdontogramaPiezas)
               .Include(x => x.FichasTratamiento)
                   .ThenInclude(f => f.Tratamiento)

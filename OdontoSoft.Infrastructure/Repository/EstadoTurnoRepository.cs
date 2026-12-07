@@ -29,6 +29,14 @@ namespace OdontoSoft.Infrastructure.Repository
     //{{
     //    return All().Where(x => x.MiOtroCampoId == miOtroCampoId);
     //}}
+
+    /// <summary>Busca el estado por su nombre (ignora mayúsculas/espacios).</summary>
+    public EstadoTurno? GetByNombre(string nombre)
+    {
+      if (string.IsNullOrWhiteSpace(nombre)) return null;
+      var limpio = nombre.Trim().ToLower();
+      return All().FirstOrDefault(e => e.Nombre != null && e.Nombre.Trim().ToLower() == limpio);
+    }
   }
 }
 

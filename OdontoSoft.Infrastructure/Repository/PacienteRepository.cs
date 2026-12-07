@@ -44,5 +44,25 @@ namespace OdontoSoft.Infrastructure.Repository
     //    return All().Where(x => x.MiOtroCampoId == miOtroCampoId);
     //}
 
+    /// <summary>
+    /// Busca al paciente por su celular. El número puede estar cargado en
+    /// cualquier formato ("11 3333-4444", "+54 9 11 3333-4444", ...), así que
+    /// primero filtramos los que contienen los dígitos buscados y después
+    /// comparamos la forma normalizada (E.164).
+    /// </summary>
+    public Paciente? GetByCelular(string digitos)
+    {
+      if (string.IsNullOrWhiteSpace(digitos)) return null;
+
+      var candidatos = All()
+        .Where(p => p.Celular != null && p.Celular.Contains(digitos))
+        .ToList();
+
+      return candidatos.FirstOrDefault(p =>
+        OdontoSoft.Application.Common.TelefonoNormalizer
+          .NormalizarWhatsApp(p.Celular)
+          .EndsWith(digitos));
+    }
+
   }
 }

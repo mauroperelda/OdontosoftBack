@@ -15,4 +15,7 @@ public record PacienteSummary(
   string Nombre,
   string Apellido,
   string Dni,
-  int? Edad);
+  int? Edad,
+  // El celular lo necesita el front: sin él no se puede ofrecer el
+  // recordatorio por WhatsApp al agendar el turno.
+  string? Celular);

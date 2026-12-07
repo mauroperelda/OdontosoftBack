@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentValidation;
+using System;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using OdontoSoft.Application.Abstractions;
 using OdontoSoft.Application.Abstractions.Persistence;
 using OdontoSoft.Application.Validation;
@@ -13,6 +15,7 @@ using OdontoSoft.Infrastructure.DAL;
 using OdontoSoft.Infrastructure.Filters;
 using OdontoSoft.Infrastructure.Http;
 using OdontoSoft.Infrastructure.Mapping;
+using OdontoSoft.Infrastructure.Notifications;
 using OdontoSoft.Infrastructure.Repository.UOW;
 
 namespace OdontoSoft.Infrastructure.DependencyInjection;
@@ -77,6 +80,46 @@ public static class ServiceCollectionExtensions
     // tiene FrameworkReference a AspNetCore.App).
     services.AddHttpContextAccessor();
     services.AddScoped<ICurrentUser, AuthenticatedUser>();
+
+    return services;
+  }
+
+  /// <summary>
+  /// Registra el canal de WhatsApp (puertos de salida).
+  ///
+  /// El provider se elige por configuración ("WhatsApp:Provider"):
+  ///   - "Meta" → WhatsApp Business Cloud API (necesita credenciales).
+  ///   - "Log"  → no manda nada, sólo deja el mensaje en el log (default).
+  ///
+  /// La interfaz <see cref="IWhatsAppSender"/> vive en Application, así que
+  /// el provider se puede cambiar sin tocar la lógica de los turnos.
+  /// </summary>
+  public static IServiceCollection AddOdontoSoftNotifications(this IServiceCollection services, IConfiguration configuration)
+  {
+    var options = new WhatsAppOptions();
+    configuration.GetSection(WhatsAppOptions.SectionName).Bind(options);
+    services.AddSingleton(options);
+
+    // Cliente HTTP con timeout corto: un recordatorio no puede dejar
+    // colgado al worker.
+    services.AddHttpClient("whatsapp-meta", client =>
+    {
+      client.Timeout = TimeSpan.FromSeconds(20);
+    });
+
+    services.AddScoped<IWhatsAppSender>(sp =>
+    {
+      var opts = sp.GetRequiredService<WhatsAppOptions>();
+      var loggerFactory = sp.GetRequiredService<ILoggerFactory>();
+
+      if (string.Equals(opts.Provider, "Meta", StringComparison.OrdinalIgnoreCase))
+      {
+        var http = sp.GetRequiredService<IHttpClientFactory>().CreateClient("whatsapp-meta");
+        return new MetaWhatsAppSender(http, opts, loggerFactory.CreateLogger<MetaWhatsAppSender>());
+      }
+
+      return new LogWhatsAppSender(loggerFactory.CreateLogger<LogWhatsAppSender>());
+    });
 
     return services;
   }

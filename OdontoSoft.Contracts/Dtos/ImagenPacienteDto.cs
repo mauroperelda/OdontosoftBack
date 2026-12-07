@@ -13,6 +13,7 @@ namespace OdontoSoft.Contracts.Dtos
       RutaArchivo = i.RutaArchivo;
       MimeType = i.MimeType;
       TamanoBytes = i.TamanoBytes;
+      Categoria = i.Categoria;
       Descripcion = i.Descripcion;
       FechaSubida = i.FechaSubida;
     }
@@ -20,9 +21,11 @@ namespace OdontoSoft.Contracts.Dtos
     public int Id { get; set; }
     public int HistoriaClinicaId { get; set; }
     public string NombreArchivo { get; set; }
-    public string RutaArchivo { get; set; }
+    public string? RutaArchivo { get; set; }
     public string MimeType { get; set; }
     public long TamanoBytes { get; set; }
+    /// <summary>"Radiografia" | "FotoClinica" | "Documento" | "Otro" | null.</summary>
+    public string? Categoria { get; set; }
     public string? Descripcion { get; set; }
     public DateTime FechaSubida { get; set; }
 
@@ -33,6 +36,7 @@ namespace OdontoSoft.Contracts.Dtos
       i.RutaArchivo = RutaArchivo;
       i.MimeType = MimeType;
       i.TamanoBytes = TamanoBytes;
+      i.Categoria = Categoria;
       i.Descripcion = Descripcion;
       i.FechaSubida = FechaSubida;
     }

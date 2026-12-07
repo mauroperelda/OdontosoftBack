@@ -78,6 +78,7 @@ namespace OdontoSoft.API.Controllers
         UbicacionId = item.UbicacionId,
         UbicacionObj = item.Ubicacion,
         Ubicacion = item.Ubicacion?.Nombre,
+        ConfirmadoPorWhatsApp = item.Notificaciones?.Any(n => n.ConfirmadoEn != null) ?? false,
       }).ToList();
       _logger.LogDebug("Turnos del calendario: {Count} turnos", viewModels.Count);
       return Ok(viewModels);

@@ -311,21 +311,154 @@ Todos los controllers están bajo `[Authorize]` y exponen operaciones CRUD + end
 | -------------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `PacienteController`                                     | `/api/paciente`                   | `GetAll` (paginado), `GetById/{id}`, `Create`, `Update/{id}`, `Delete/{id}`, `GetAllByNombreDni`, `GetNombreById/{id}` |
 | `ProfesionalController`                                  | `/api/profesional`                | CRUD + búsqueda                                                                                                        |
-| `TurnoController`                                        | `/api/turno`                      | CRUD + agenda + `GetCalendario`                                                                                        |
+| `TurnoController`                                        | `/api/turno`                      | CRUD + agenda + `GetCalendario` + `EsSobreturno` (ignora el conflicto de horario)                                     |
 | `TratamientoController`                                  | `/api/tratamiento`                | CRUD + `GetAllConPrecios` + upsert/delete de precios por ubicación                                                    |
 | `PresupuestoController` / `PresupuestoDetalleController` | `/api/presupuesto[detalle]`       | Confección y cálculo de presupuestos (con auto-flip Pagado/Pendiente)                                                 |
 | `PagoController`                                         | `/api/pago`                       | Registro de pagos                                                                                                      |
-| `HistoriaClinicaController`                              | `/api/historiaclinica`            | Historia clínica del paciente + piezas del odontograma + fichas de tratamiento                                        |
+| `HistoriaClinicaController`                              | `/api/historiaclinica`            | Historia clínica del paciente + piezas del odontograma + fichas de tratamiento + `Pdf/{id}` (descarga el PDF)        |
 | `FichaTratamientoController`                             | `/api/fichatratamiento`           | Fichas de tratamiento                                                                                                  |
 | `OdontogramaPiezaController`                             | `/api/odontograma`                | Odontograma por pieza dental (upsert por HC + número de pieza)                                                         |
 | `PeriodontogramaController`                              | `/api/periodontograma`            | Periodontograma con métricas calculadas (BoP%, placa%, presentes/ausentes)                                             |
-| `ImagenPacienteController`                               | `/api/imagenpaciente`             | Upload multipart (hasta 10 MB) de imágenes del paciente                                                                |
+| `ImagenPacienteController`                               | `/api/imagenpaciente`             | Archivos del paciente: `Upload/{hcId}` (multipart), `GetByHistoriaClinica/{hcId}`, `Download/{id}`, `Update/{id}`, `Delete/{id}` |
 | `LocalidadController` / `ProvinciaController`            | `/api/localidad` `/api/provincia` | Geo-data, con importador externo vía `HttpClient`                                                                      |
 | `UbicacionController`                                    | `/api/ubicacion`                  | Ubicaciones del consultorio                                                                                            |
 | `EstadoTurnoController`                                  | `/api/estadoturno`                | Estados configurables de un turno                                                                                      |
 | `ObraSocialController`                                   | `/api/obrasocial`                 | Catálogo de obras sociales: `GetAll`, `GetById/{id}`, `Create`, `Update/{id}`, `Delete/{id}`                           |
+| `NotificacionController`                                 | `/api/notificacion`               | Avisos de WhatsApp del turno: `GetByTurno/{turnoId}`, `Reintentar/{id}`                                             |
 
 > **Fase 4**: la lógica de negocio se movió de los controllers a la capa `OdontoSoft.Services` (`PresupuestoServices`, `TurnoServices`, `PacienteServices`, etc.). Los controllers son ahora "thin" — reciben el VM, llaman al service, traducen el `ServiceResult` a `IActionResult`.
+
+### Historia clínica en PDF
+
+`GET /api/historiaclinica/Pdf/{id}` devuelve el PDF de la historia clínica
+(`application/pdf`, con `Content-Disposition` para que el navegador lo baje
+como archivo). Opcionalmente acepta `?ubicacionId=` para elegir el consultorio
+del encabezado; si no, se usa el primero habilitado.
+
+La maquetación vive en `OdontoSoft.API/Pdf/HistoriaClinicaPdfBuilder.cs` y usa
+**QuestPDF** (`LicenseType.Community`, declarada en `Program.cs`): gratuita
+mientras los ingresos anuales de la organización sean menores a USD 1M. Si el
+proyecto crece hay que pasar a `LicenseType.Organization` — QuestPDF falla al
+generar el documento si no se declara el tipo de licencia.
+
+Notas de la maquetación:
+
+- La banda con el título va sólo en la primera página (`ShowOnce`).
+- Los bloques que no pueden partirse (examen clínico, firma) usan `ShowEntire`.
+- La firma del paciente se guarda como data URL en base64; si el contenido no
+  es una imagen decodificable, se muestra el recuadro vacío en vez de romper el
+  PDF.
+- Los checks de la grilla se imprimen como `[X]` / `[ ]`: la fuente que trae
+  QuestPDF (Lato) no tiene los glifos ☑ / ☐.
+
+### Archivos del paciente (radiografías y documentos)
+
+`POST /api/imagenpaciente/Upload/{historiaClinicaId}` acepta uno o varios
+archivos en el campo **`archivos`** (multipart/form-data) más dos campos
+opcionales: `descripcion` (la nota del usuario) y `categoria`
+(`Radiografia` | `FotoClinica` | `Documento` | `Otro`; cualquier valor
+desconocido se normaliza a `Otro`).
+
+**El binario se guarda en PostgreSQL** (columna `contenido` tipo `bytea`), no
+en el disco del servidor: el disco de Render es efímero y los archivos se
+perdían en cada redeploy. La columna `ruta_archivo` quedó nullable y sólo se
+usa como fallback de descarga para los registros anteriores a la migración
+(`20261206154128_AddImagenContenidoYCategoria`).
+
+Límites:
+
+| Qué                                | Límite                                    | Dónde se define                                        |
+| ---------------------------------- | ----------------------------------------- | ------------------------------------------------------ |
+| Imagen (JPG/PNG/WEBP)              | 10 MB por archivo                         | `ImagenPacienteController.MaxImageSize`                |
+| PDF                                | 30 MB por archivo                         | `ImagenPacienteController.MaxPdfSize`                  |
+| Request completo (varios archivos) | 60 MB                                     | `RequestSizeLimit` + `FormOptions.MultipartBodyLengthLimit` |
+| Cuota por paciente                 | 200 MB                                    | `Uploads:MaxBytesPorPaciente` en `appsettings*.json`   |
+
+`GET /api/imagenpaciente/Download/{id}` devuelve el archivo con su MIME y su
+nombre original (`Content-Disposition`), para que el front lo baje con un
+`<a download>` o lo abra en una pestaña nueva. `Delete/{id}` borra el registro
+y, si venía del almacenamiento legacy en `wwwroot`, también el archivo físico.
+
+### Recordatorios por WhatsApp
+
+Los turnos se pueden agendar con la opción "Enviar recordatorio por
+WhatsApp": el paciente recibe un aviso **24 h antes**.
+
+**No es un microservicio.** Es un *worker* dentro de la misma API, con una
+tabla *outbox* en Postgres. La razón: el volumen de un consultorio no lo
+justifica, el aviso necesita los datos del turno y del paciente (misma base),
+y un servicio aparte agrega deploy, cola y dos puntos de falla. La costura
+(`IWhatsAppSender` + tabla `notificacion_turno`) permite extraerlo después
+sin tocar el resto.
+
+El flujo:
+
+1. `TurnoServices.Create` (o `Update`) ve `EnviarRecordatorioWhatsApp = true`
+   y deja una fila en `notificacion_turno` con `Estado = "Pendiente"` y
+   `FechaProgramada = inicio del turno − 24 h`. **No manda nada**: el alta del
+   turno nunca depende de que la API de Meta esté sana.
+2. `WhatsAppNotificationWorker` (un `BackgroundService` de la API) revisa la
+   outbox una vez por minuto, manda lo vencido y deja el resultado
+   (`Enviado` / `Error` + `UltimoError`).
+3. `NotificacionController` expone el estado por turno y el reintento manual.
+
+El proveedor se elige por configuración (sección `WhatsApp` del
+`appsettings`):
+
+| Clave                   | Para qué                                                     |
+| ----------------------- | ------------------------------------------------------------ |
+| `Provider`              | `Meta` (Cloud API) o `Log` (sólo log, no manda)               |
+| `Enabled`               | Interruptor general                                           |
+| `PhoneNumberId`         | Id del número en Meta                                         |
+| `AccessToken`           | Token de la WABA                                               |
+| `GraphVersion`          | Versión de la Graph API (`v21.0`)                            |
+| `PlantillaRecordatorio` | Nombre de la plantilla aprobada en Meta                       |
+| `IdiomaPlantilla`       | `es_AR`                                                       |
+| `VerifyToken`           | Token con el que Meta valida el webhook (GET de verificación)  |
+| `AppSecret`             | App Secret de la app: valida la firma de los webhooks         |
+
+Sin credenciales el `Provider` queda en `Log`: los mensajes se ven en el log
+y la notificación queda en `Error` con un mensaje explicativo (se puede
+reintentar cuando se cargan las credenciales).
+
+Dos cosas de la Cloud API que conviene tener presentes:
+
+- **La plantilla es obligatoria** fuera de la ventana de 24 h de atención (un
+  recordatorio cae casi siempre afuera), y Meta tiene que aprobarla. La
+  plantilla en Meta debe tener un solo placeholder (`{{1}}`): el sender manda
+  el texto completo como un único parámetro de cuerpo.
+- El teléfono se normaliza a E.164 con `TelefonoNormalizer.NormalizarWhatsApp`
+  (`11 3333-4444` → `5491133334444`, también acepta `011`, `+54 9` y el
+  prefijo móvil legado `15`).
+
+### Confirmación del turno desde el WhatsApp
+
+El recordatorio no es un mensaje de ida: el paciente lo **responde** y el turno
+se confirma solo.
+
+- El recordatorio sale con dos **botones de respuesta rápida** ("Confirmar" /
+  "No puedo"), cuyos *payloads* son `confirmar` y `reagendar`. La plantilla en
+  Meta tiene que tener esos botones (el API sólo manda el payload de cada uno).
+- Cuando el paciente responde, **Meta avisa por webhook**:
+  `POST /api/whatsapp/webhook` (`WhatsAppWebhookController`). El endpoint es
+  `[AllowAnonymous]` (Meta no manda nuestro JWT) y se protege validando la
+  firma `X-Hub-Signature-256` del cuerpo con el **App Secret** de la app
+  (`WhatsAppSignatureValidator`) — sin eso, cualquiera podría confirmar
+  turnos a nombre de un paciente.
+- El webhook entiende las dos formas de respuesta: el **botón**
+  (`interactive.button_reply.id`) y el **texto** ("SI", "confirmo", "NO",
+  "reagendar"...). Conoce al paciente por el teléfono (comparando la forma
+  normalizada) y le aplica el cambio al turno pendiente más próximo:
+  `Confirmado` o `Cancelado`.
+- Después le **responde al paciente** con texto libre (se puede porque su
+  respuesta abrió la ventana de 24 h de atención).
+- Queda la traza: `notificacion_turno.respuesta_paciente` y `confirmado_en`, y
+  el front muestra el badge "Confirmó por WhatsApp" en la agenda.
+
+En Meta, el webhook se configuran en **Business Settings → Webhooks**:
+callback URL = `https://tu-dominio/api/whatsapp/webhook`, verify token = el de
+`WhatsApp:VerifyToken`, y suscribirse al campo `messages` (y `message_template_status_update`
+si querés enterarte de las aprobaciones).
 
 ### Características transversales
 
@@ -334,7 +467,7 @@ Todos los controllers están bajo `[Authorize]` y exponen operaciones CRUD + end
 - **Paginación** con `PaginationParams` + `PagedResult<T>` + `ToPagedResultAsync` (server-side).
 - **JSON** camelCase, case-insensitive, sin ciclos, ignorando `null` al escribir, y con `LenientNullableJsonConverter` para aceptar `""` como `null` en `int?`, `decimal?`, `DateTime?`.
 - **CORS por lista blanca** desde `Cors:AllowedOrigins` en `appsettings.json` (en Development incluye `http://localhost:5173`, `http://localhost:3000` y `https://odontosoft-front.vercel.app`).
-- **Upload de imágenes** con `MultipartBodyLengthLimit = 10 MB`.
+- **Upload de archivos** con `MultipartBodyLengthLimit = 60 MB` (el límite por tipo de archivo y la cuota por paciente los valida el controller).
 - **Documentación** en `/swagger` (UI clásica de Swagger) + spec OpenAPI en `/swagger/v1/swagger.json`.
 - **Health checks** en `/health/live` (proceso vivo) y `/health/ready` (incluye ping a PostgreSQL).
 - **Rate limiting** nativo: 100 req/min por IP, aplicado con `[EnableRateLimiting("api")]` en endpoints sensibles.

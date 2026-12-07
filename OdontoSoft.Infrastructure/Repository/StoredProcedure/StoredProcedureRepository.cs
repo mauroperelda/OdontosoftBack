@@ -56,7 +56,8 @@ public class StoredProcedureRepository : IStoredProcedureQueries
             p.Nombre,
             p.Apellido,
             p.Dni,
-            null))  // Edad se calcularía con FechaNacimiento si la tuviéramos
+            null,   // Edad se calcularía con FechaNacimiento si la tuviéramos
+            p.Celular))
         .ToList();
   }
 }

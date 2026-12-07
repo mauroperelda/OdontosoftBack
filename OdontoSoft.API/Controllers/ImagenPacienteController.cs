@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using OdontoSoft.Infrastructure.Http;
 using OdontoSoft.Application.Abstractions.Persistence;
@@ -17,12 +18,18 @@ namespace OdontoSoft.API.Controllers
     private readonly IUnitOfWork _unitOfWork;
     private readonly IWebHostEnvironment _env;
     private readonly ILogger<ImagenPacienteController> _logger;
+    private readonly long _maxBytesPorPaciente;
 
-    // Límite duro: lo suaviza FormOptions pero igual validamos acá por las dudas.
-    private const long MaxFileSize = 10 * 1024 * 1024;
+    // Límite por tipo de archivo. Las imágenes (radiografías, fotos) pesan
+    // poco; los PDF pueden ser un ficha clínica completa.
+    private const long MaxImageSize = 10 * 1024 * 1024;   // 10 MB
+    private const long MaxPdfSize = 30 * 1024 * 1024;     // 30 MB
 
-    // MIME permitidos para evitar que suban PDF, .exe, etc.
-    private static readonly HashSet<string> AllowedMimeTypes = new(StringComparer.OrdinalIgnoreCase)
+    // Tope del request completo (permite varios archivos en una sola subida).
+    private const long MaxRequestSize = 60 * 1024 * 1024; // 60 MB
+
+    // MIME permitidos para evitar que suban .exe, .bat, etc.
+    private static readonly HashSet<string> AllowedImageMimeTypes = new(StringComparer.OrdinalIgnoreCase)
     {
       "image/jpeg",
       "image/jpg",
@@ -30,14 +37,19 @@ namespace OdontoSoft.API.Controllers
       "image/webp",
     };
 
+    private static readonly string[] AllowedImageExtensions = { ".jpg", ".jpeg", ".png", ".webp" };
+
     public ImagenPacienteController(
       IUnitOfWork unitOfWork,
       IWebHostEnvironment env,
+      IConfiguration configuration,
       ILogger<ImagenPacienteController> logger)
     {
       _unitOfWork = unitOfWork;
       _env = env;
       _logger = logger;
+      // Cuota de almacenamiento por paciente (200 MB por defecto).
+      _maxBytesPorPaciente = configuration.GetValue("Uploads:MaxBytesPorPaciente", 200L * 1024 * 1024);
     }
 
     // GET api/imagenpaciente/historiaclinica/5
@@ -54,82 +66,104 @@ namespace OdontoSoft.API.Controllers
     public ActionResult<ImagenPacienteDto> GetById(int id)
     {
       var img = _unitOfWork.ImagenPacienteRepository.GetById(id);
-      if (img == null) return ApiErrorResponse.NotFound("Imagen no encontrada.");
+      if (img == null) return ApiErrorResponse.NotFound("Archivo no encontrado.");
       return Ok(new ImagenPacienteDto(img));
     }
 
     // POST api/imagenpaciente/Upload/5
-    // Acepta un solo archivo en `archivo` (multipart/form-data).
+    // Acepta uno o varios archivos en `archivos` (multipart/form-data) +
+    // `descripcion` (nota) y `categoria` (opcionales).
+    //
+    // El binario se guarda en la base (columna bytea): el disco del servidor
+    // es efímero en Render y los archivos se perdían en cada redeploy.
     [HttpPost("Upload/{historiaClinicaId}")]
-    [RequestSizeLimit(MaxFileSize)]
-    public async Task<ActionResult<ImagenPacienteDto>> Upload(int historiaClinicaId, IFormFile archivo, [FromForm] string? descripcion)
+    [RequestSizeLimit(MaxRequestSize)]
+    public async Task<ActionResult<IEnumerable<ImagenPacienteDto>>> Upload(
+      int historiaClinicaId,
+      List<IFormFile> archivos,
+      [FromForm] string? descripcion,
+      [FromForm] string? categoria)
     {
-      if (archivo == null || archivo.Length == 0)
+      if (archivos == null || archivos.Count == 0 || archivos.All(a => a.Length == 0))
         return ApiErrorResponse.BadRequest("No se recibió ningún archivo.");
 
-      if (archivo.Length > MaxFileSize)
-        return ApiErrorResponse.BadRequest($"El archivo supera el máximo permitido de {MaxFileSize / 1024 / 1024} MB.");
+      var categoriaNormalizada = NormalizarCategoria(categoria);
+      var creados = new List<ImagenPaciente>();
 
-      // Algunos navegadores mandan application/octet-stream en vez del MIME real,
-      // así que también validamos por extensión.
-      var mime = (archivo.ContentType ?? "").ToLowerInvariant();
-      var ext = Path.GetExtension(archivo.FileName)?.ToLowerInvariant() ?? "";
-      var allowedExt = new[] { ".jpg", ".jpeg", ".png", ".webp" };
-      if (!AllowedMimeTypes.Contains(mime) && !allowedExt.Contains(ext))
-        return ApiErrorResponse.BadRequest("Tipo de archivo no permitido. Solo se aceptan imágenes JPG, PNG o WEBP.");
+      // Espacio ya usado por el paciente (cuota).
+      long usados = _unitOfWork.ImagenPacienteRepository
+        .GetByHistoriaClinicaId(historiaClinicaId)
+        .Sum(x => x.TamanoBytes);
 
-      // Construir ruta física: wwwroot/uploads/pacientes/{hcId}/{guid}.{ext}
-      // TODO(roadmap): migrar a IFileStorage abstraction (S3 / R2 / Supabase Storage).
-      //   Hoy escribe a wwwroot que es EFÍMERO en Render (los archivos se
-      //   pierden en cada redeploy porque el FS de Render no persiste).
-      //   Pasos sugeridos cuando se haga:
-      //     1. Crear OdontoSoft.Data/Storage/IFileStorage.cs con
-      //        Task<string> SaveAsync(Stream content, string path, string contentType, CancellationToken ct).
-      //     2. Implementar LocalFileStorage (hoy) y S3FileStorage (después).
-      //     3. Registrar IFileStorage en DI según la config (Storage:Provider = "local"|"s3").
-      //     4. Cambiar este controller para que inyecte IFileStorage en vez
-      //        de tocar _env.WebRootPath.
-      //     5. Agregar migration que mueva la columna RutaArchivo a una URL
-      //        completa (o mantenerla relativa y resolver en runtime).
-      var folder = Path.Combine(_env.WebRootPath, "uploads", "pacientes", historiaClinicaId.ToString());
-      Directory.CreateDirectory(folder);
-
-      var fileName = $"{Guid.NewGuid():N}{ext}";
-      var physicalPath = Path.Combine(folder, fileName);
-
-      await using (var stream = System.IO.File.Create(physicalPath))
+      foreach (var archivo in archivos)
       {
-        await archivo.CopyToAsync(stream);
+        if (archivo.Length == 0) continue;
+
+        // Algunos navegadores mandan application/octet-stream en vez del MIME
+        // real, así que también validamos por extensión.
+        var mime = (archivo.ContentType ?? "").ToLowerInvariant();
+        var ext = Path.GetExtension(archivo.FileName)?.ToLowerInvariant() ?? "";
+        var esPdf = mime == "application/pdf" || ext == ".pdf";
+        var esImagen = AllowedImageMimeTypes.Contains(mime) || AllowedImageExtensions.Contains(ext);
+
+        if (!esPdf && !esImagen)
+        {
+          return ApiErrorResponse.BadRequest(
+            "Tipo de archivo no permitido. Se aceptan imágenes JPG, PNG o WEBP y documentos PDF.");
+        }
+
+        var limite = esPdf ? MaxPdfSize : MaxImageSize;
+        if (archivo.Length > limite)
+        {
+          return ApiErrorResponse.BadRequest(
+            $"\"{archivo.FileName}\" supera el máximo permitido de {FormatearBytes(limite)}.");
+        }
+
+        // Cuota por paciente.
+        if (usados + archivo.Length > _maxBytesPorPaciente)
+        {
+          return ApiErrorResponse.BadRequest(
+            $"El paciente alcanzó el máximo de {FormatearBytes(_maxBytesPorPaciente)} de archivos.");
+        }
+
+        using var buffer = new MemoryStream();
+        await archivo.CopyToAsync(buffer);
+        var contenido = buffer.ToArray();
+
+        var entity = new ImagenPaciente
+        {
+          HistoriaClinicaId = historiaClinicaId,
+          NombreArchivo = archivo.FileName,
+          RutaArchivo = null, // el binario vive en la base
+          MimeType = string.IsNullOrEmpty(mime) ? "application/octet-stream" : mime,
+          TamanoBytes = contenido.LongLength,
+          Categoria = categoriaNormalizada,
+          Contenido = contenido,
+          Descripcion = string.IsNullOrWhiteSpace(descripcion) ? null : descripcion.Trim(),
+          FechaSubida = DateTime.UtcNow,
+        };
+
+        _unitOfWork.ImagenPacienteRepository.Add(entity);
+        usados += entity.TamanoBytes;
+        creados.Add(entity);
       }
 
-      var rutaRelativa = Path.Combine("uploads", "pacientes", historiaClinicaId.ToString(), fileName)
-        .Replace('\\', '/');
-
-      var entity = new ImagenPaciente
-      {
-        HistoriaClinicaId = historiaClinicaId,
-        NombreArchivo = archivo.FileName,
-        RutaArchivo = rutaRelativa,
-        MimeType = string.IsNullOrEmpty(mime) ? "application/octet-stream" : mime,
-        TamanoBytes = archivo.Length,
-        Descripcion = string.IsNullOrWhiteSpace(descripcion) ? null : descripcion,
-        FechaSubida = DateTime.UtcNow,
-      };
-      _unitOfWork.ImagenPacienteRepository.Add(entity);
       _unitOfWork.Save();
 
-      return CreatedAtAction(nameof(GetById), new { id = entity.Id }, new ImagenPacienteDto(entity));
+      var dtos = creados.Select(i => new ImagenPacienteDto(i)).ToList();
+      return CreatedAtAction(nameof(GetById), new { id = dtos[0].Id }, dtos);
     }
 
     // PUT api/imagenpaciente/5
-    // Solo edita la descripción (no permitimos re-subir el archivo binario).
+    // Edita la categoría y la nota (no el binario).
     [HttpPut("Update/{id}")]
     public ActionResult<ImagenPacienteDto> Update(int id, [FromBody] ImagenPacienteDto vm)
     {
       var entity = _unitOfWork.ImagenPacienteRepository.GetById(id);
-      if (entity == null) return ApiErrorResponse.NotFound("Imagen no encontrada.");
+      if (entity == null) return ApiErrorResponse.NotFound("Archivo no encontrado.");
 
       entity.Descripcion = vm.Descripcion;
+      entity.Categoria = NormalizarCategoria(vm.Categoria);
       _unitOfWork.ImagenPacienteRepository.Upsert(entity);
       _unitOfWork.Save();
 
@@ -141,20 +175,23 @@ namespace OdontoSoft.API.Controllers
     public IActionResult Delete(int id)
     {
       var entity = _unitOfWork.ImagenPacienteRepository.GetById(id);
-      if (entity == null) return ApiErrorResponse.NotFound("Imagen no encontrada.");
+      if (entity == null) return ApiErrorResponse.NotFound("Archivo no encontrado.");
 
-      // Borra el archivo físico si existe. Si no existe, sigue con la baja lógica.
-      string? physical = null;
-      try
+      // Si el archivo venía del wwwroot (legacy), lo borramos de disco también.
+      if (!string.IsNullOrWhiteSpace(entity.RutaArchivo))
       {
-        physical = Path.Combine(_env.WebRootPath, entity.RutaArchivo.Replace('/', Path.DirectorySeparatorChar));
-        if (System.IO.File.Exists(physical))
-          System.IO.File.Delete(physical);
-      }
-      catch (Exception fileEx)
-      {
-        // No abortamos la operación si falla el delete del archivo: el registro igual se va.
-        _logger.LogError(fileEx, "No se pudo borrar el archivo físico {Path}", physical);
+        string? physical = null;
+        try
+        {
+          physical = Path.Combine(_env.WebRootPath, entity.RutaArchivo.Replace('/', Path.DirectorySeparatorChar));
+          if (System.IO.File.Exists(physical))
+            System.IO.File.Delete(physical);
+        }
+        catch (Exception fileEx)
+        {
+          // No abortamos la operación si falla el delete del archivo: el registro igual se va.
+          _logger.LogError(fileEx, "No se pudo borrar el archivo físico {Path}", physical);
+        }
       }
 
       _unitOfWork.ImagenPacienteRepository.Delete(entity.Id);
@@ -169,15 +206,49 @@ namespace OdontoSoft.API.Controllers
     public IActionResult Download(int id)
     {
       var entity = _unitOfWork.ImagenPacienteRepository.GetById(id);
-      if (entity == null) return ApiErrorResponse.NotFound("Imagen no encontrada.");
+      if (entity == null) return ApiErrorResponse.NotFound("Archivo no encontrado.");
 
-      var physical = Path.Combine(_env.WebRootPath, entity.RutaArchivo.Replace('/', Path.DirectorySeparatorChar));
-      if (!System.IO.File.Exists(physical))
-        return ApiErrorResponse.NotFound("Archivo físico no encontrado en disco.");
+      var mime = string.IsNullOrWhiteSpace(entity.MimeType) ? "application/octet-stream" : entity.MimeType;
 
-      var stream = new FileStream(physical, FileMode.Open, FileAccess.Read);
-      return File(stream, string.IsNullOrWhiteSpace(entity.MimeType) ? "application/octet-stream" : entity.MimeType, entity.NombreArchivo);
+      // Caso normal: el binario está en la base.
+      if (entity.Contenido != null && entity.Contenido.Length > 0)
+        return File(entity.Contenido, mime, entity.NombreArchivo);
+
+      // Legacy: el archivo estaba en wwwroot.
+      if (!string.IsNullOrWhiteSpace(entity.RutaArchivo))
+      {
+        var physical = Path.Combine(_env.WebRootPath, entity.RutaArchivo.Replace('/', Path.DirectorySeparatorChar));
+        if (System.IO.File.Exists(physical))
+        {
+          var stream = new FileStream(physical, FileMode.Open, FileAccess.Read);
+          return File(stream, mime, entity.NombreArchivo);
+        }
+      }
+
+      return ApiErrorResponse.NotFound("El archivo no está disponible.");
+    }
+
+    // Categorías válidas. Las que no están en la lista llegan como "Otro".
+    private static readonly HashSet<string> CategoriasValidas = new(StringComparer.OrdinalIgnoreCase)
+    {
+      "Radiografia",
+      "FotoClinica",
+      "Documento",
+      "Otro",
+    };
+
+    private static string? NormalizarCategoria(string? categoria)
+    {
+      if (string.IsNullOrWhiteSpace(categoria)) return null;
+      return CategoriasValidas.Contains(categoria.Trim()) ? categoria.Trim() : "Otro";
+    }
+
+    // "200 MB", "30 MB", "12.5 KB"... para los mensajes de límite.
+    private static string FormatearBytes(long bytes)
+    {
+      if (bytes >= 1024L * 1024) return $"{bytes / 1024d / 1024d:0.##} MB";
+      if (bytes >= 1024) return $"{bytes / 1024d:0.##} KB";
+      return $"{bytes} B";
     }
   }
 }
-

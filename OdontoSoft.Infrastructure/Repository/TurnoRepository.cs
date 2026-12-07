@@ -52,12 +52,31 @@ namespace OdontoSoft.Infrastructure.Repository
       return All().Include(x => x.Paciente)
                   .Include(x => x.Profesional)
                   .Include(x => x.Tratamiento)
-                  .Include(x => x.EstadoTurno);
+                  .Include(x => x.EstadoTurno)
+                  .Include(x => x.Ubicacion)
+                  // Los avisos de WhatsApp: con esto sabemos si el paciente
+                  // confirmó el turno respondiendo el recordatorio.
+                  .Include(x => x.Notificaciones);
     }
 
     public Turno GetByProfesionalByHoraInicio(int profesionalId, DateTime? horaInicio)
     {
       return All().FirstOrDefault(x => x.ProfesionalId == profesionalId && x.HoraInicio == horaInicio);
+    }
+
+    /// <summary>
+    /// El turno más próximo del paciente a partir de una fecha. Sirve para
+    /// resolver qué turno confirma el paciente cuando responde al recordatorio
+    /// por WhatsApp.
+    /// </summary>
+    public Turno? GetProximoPendiente(int pacienteId, DateTime desde)
+    {
+      return All()
+        .Include(x => x.EstadoTurno)
+        .Include(x => x.Ubicacion)
+        .Where(x => x.PacienteId == pacienteId && x.HoraInicio >= desde)
+        .OrderBy(x => x.HoraInicio)
+        .FirstOrDefault(x => x.EstadoTurno == null || x.EstadoTurno.Nombre == "Pendiente");
     }
   }
 }

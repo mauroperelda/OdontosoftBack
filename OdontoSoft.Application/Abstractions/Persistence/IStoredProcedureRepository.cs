@@ -19,6 +19,14 @@ public interface IPacienteRepository
   bool Add(OdontoSoft.Domain.Models.Paciente entity);
   bool Upsert(OdontoSoft.Domain.Models.Paciente entity);
   Task<bool> Delete(int id);
+
+  /// <summary>
+  /// Busca al paciente por celular. <paramref name="digitos"/> son los últimos
+  /// dígitos del número (el local sin código de país): el celular se carga en
+  /// cualquier formato, así que primero se filtra "contiene" y después se
+  /// normaliza para comparar.
+  /// </summary>
+  OdontoSoft.Domain.Models.Paciente? GetByCelular(string digitos);
 }
 
 public interface IObraSocialRepository
@@ -62,6 +70,12 @@ public interface ITurnoRepository
   Task<bool> Delete(int id);
   Turno GetByProfesionalByHoraInicio(int profesionalId, DateTime? horaInicio);
   Turno GetByTurnoId(int id);
+
+  /// <summary>
+  /// El turno más próximo del paciente a partir de una fecha (el que se
+  /// confirma cuando el paciente responde al recordatorio por WhatsApp).
+  /// </summary>
+  Turno? GetProximoPendiente(int pacienteId, DateTime desde);
 }
 
 public interface IPresupuestoRepository
@@ -236,6 +250,9 @@ public interface IEstadoTurnoRepository
   bool Add(EstadoTurno entity);
   bool Upsert(EstadoTurno entity);
   Task<bool> Delete(int id);
+
+  /// <summary>Busca el estado por su nombre ("Confirmado", "Cancelado"...).</summary>
+  EstadoTurno? GetByNombre(string nombre);
 }
 
 public interface IUbicacionRepository
@@ -247,4 +264,29 @@ public interface IUbicacionRepository
   bool Add(Ubicacion entity);
   bool Upsert(Ubicacion entity);
   Task<bool> Delete(int id);
+}
+
+/// <summary>
+/// Outbox de notificaciones de WhatsApp de los turnos.
+/// Los métodos "custom" son los que el worker y los services necesitan
+/// y que no existen en el GenericRepository.
+/// </summary>
+public interface INotificacionTurnoRepository
+{
+  NotificacionTurno? GetById(int id);
+  IQueryable<NotificacionTurno> All();
+  IQueryable<NotificacionTurno> GetAllEnabled();
+  IQueryable<NotificacionTurno> GetAllEnabled(int currentId);
+  bool Add(NotificacionTurno entity);
+  bool Upsert(NotificacionTurno entity);
+  Task<bool> Delete(int id);
+
+  /// <summary>Notificaciones de un turno (historial de avisos).</summary>
+  IQueryable<NotificacionTurno> GetByTurnoId(int turnoId);
+
+  /// <summary>Pendientes cuya fecha de envío ya venció (las procesa el worker).</summary>
+  List<NotificacionTurno> GetPendientesVencidos(DateTime ahora);
+
+  /// <summary>¿Ya existe una notificación pendiente de este tipo para el turno?</summary>
+  NotificacionTurno? GetPendientePorTurno(int turnoId, string tipo);
 }

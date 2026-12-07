@@ -11,6 +11,7 @@ namespace OdontoSoft.Infrastructure.Repository.UOW
     IImagenPacienteRepository ImagenPacienteRepository { get; }
     ILocalidadRepository LocalidadRepository { get; }
     IOdontogramaPiezaRepository OdontogramaPiezaRepository { get; }
+    INotificacionTurnoRepository NotificacionTurnoRepository { get; }
     IObraSocialRepository ObraSocialRepository { get; }
     IPacienteRepository PacienteRepository { get; }
     IPagoRepository PagoRepository { get; }

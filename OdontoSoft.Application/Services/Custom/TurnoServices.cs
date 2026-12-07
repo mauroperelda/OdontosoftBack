@@ -20,13 +20,23 @@ public partial class TurnoServices
   {
     if (vm.UbicacionId == 0) vm.UbicacionId = null;
 
-    var conflict = ValidarConflictoHorario(vm.ProfesionalId, vm.HoraInicio ?? DateTime.MinValue);
-    if (!conflict.IsSuccess) return UpsertResult.Fail(conflict.Error, conflict.FieldErrors);
+    // Un sobreturno se agenda a propósito en un horario ya ocupado, así que
+    // el conflicto de horario del profesional no debe bloquear el alta.
+    var conflict = vm.EsSobreturno
+      ? ServiceResult.Ok()
+      : ValidarConflictoHorario(vm.ProfesionalId, vm.HoraInicio ?? DateTime.MinValue);
+    if (!conflict.IsSuccess) return UpsertResult.Fail(conflict.Error ?? "Conflicto de horario.", conflict.FieldErrors);
 
     var turno = new Turno();
     vm.MapDtoToTurno(turno);
     _unitOfWork.TurnoRepository.Add(turno);
     _unitOfWork.Save();
+
+    // Recordatorio de WhatsApp 24 h antes: sólo deja la fila en la outbox,
+    // el envío real lo hace el worker en background.
+    if (turno.EnviarRecordatorioWhatsApp)
+      _notificacionTurnoServices.ProgramarRecordatorio(turno);
+
     return UpsertResult.Created(turno.Id);
   }
 
@@ -37,13 +47,21 @@ public partial class TurnoServices
     var turno = _unitOfWork.TurnoRepository.GetByTurnoId(id);
     if (turno == null) return UpsertResult.Fail("Turno no encontrado.");
 
-    var conflict = ValidarConflictoHorario(vm.ProfesionalId, vm.HoraInicio ?? DateTime.MinValue, excludeTurnoId: id);
-    if (!conflict.IsSuccess) return UpsertResult.Fail(conflict.Error, conflict.FieldErrors);
+    var conflict = vm.EsSobreturno
+      ? ServiceResult.Ok()
+      : ValidarConflictoHorario(vm.ProfesionalId, vm.HoraInicio ?? DateTime.MinValue, excludeTurnoId: id);
+    if (!conflict.IsSuccess) return UpsertResult.Fail(conflict.Error ?? "Conflicto de horario.", conflict.FieldErrors);
 
     vm.Id = id;
     vm.MapDtoToTurno(turno);
     _unitOfWork.TurnoRepository.Upsert(turno);
     _unitOfWork.Save();
+
+    // Si se acaba de activar el recordatorio (o se reprograma el turno),
+    // queda encolado para que el worker lo mande 24 h antes.
+    if (turno.EnviarRecordatorioWhatsApp)
+      _notificacionTurnoServices.ProgramarRecordatorio(turno);
+
     return UpsertResult.Created(turno.Id);
   }
 

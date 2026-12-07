@@ -10,6 +10,7 @@ namespace OdontoSoft.Infrastructure.Repository.UOW
     public IImagenPacienteRepository ImagenPacienteRepository { get; private set; }
     public ILocalidadRepository LocalidadRepository { get; private set; }
     public IOdontogramaPiezaRepository OdontogramaPiezaRepository { get; private set; }
+    public INotificacionTurnoRepository NotificacionTurnoRepository { get; private set; }
     public IObraSocialRepository ObraSocialRepository { get; private set; }
     public IPacienteRepository PacienteRepository { get; private set; }
     public IPagoRepository PagoRepository { get; private set; }
@@ -31,6 +32,7 @@ namespace OdontoSoft.Infrastructure.Repository.UOW
       ImagenPacienteRepository = new ImagenPacienteRepository(_context, _logger, _authenticatedUser);
       LocalidadRepository = new LocalidadRepository(_context, _logger, _authenticatedUser);
       OdontogramaPiezaRepository = new OdontogramaPiezaRepository(_context, _logger, _authenticatedUser);
+      NotificacionTurnoRepository = new NotificacionTurnoRepository(_context, _logger, _authenticatedUser);
       ObraSocialRepository = new ObraSocialRepository(_context, _logger, _authenticatedUser);
       PacienteRepository = new PacienteRepository(_context, _logger, _authenticatedUser);
       PagoRepository = new PagoRepository(_context, _logger, _authenticatedUser);

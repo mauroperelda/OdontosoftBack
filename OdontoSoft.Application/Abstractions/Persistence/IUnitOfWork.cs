@@ -28,6 +28,7 @@ public interface IUnitOfWork
   IFichaTratamientoRepository FichaTratamientoRepository { get; }
   IEstadoTurnoRepository EstadoTurnoRepository { get; }
   IUbicacionRepository UbicacionRepository { get; }
+  INotificacionTurnoRepository NotificacionTurnoRepository { get; }
   int Save();
   Task SaveAsync(CancellationToken cancellationToken = default);
 }

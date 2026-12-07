@@ -7,8 +7,15 @@ using OdontoSoft.Application.Services.Base;
 namespace OdontoSoft.Application.Services {
   public partial class TurnoServices : BaseServices, ITurnoServices
   {
-    public TurnoServices(ILogger<TurnoServices> logger, IUnitOfWork unitOfWork, ICurrentUser authenticatedUser) : base(logger, unitOfWork, authenticatedUser)
+    private readonly INotificacionTurnoServices _notificacionTurnoServices;
+
+    public TurnoServices(
+      ILogger<TurnoServices> logger,
+      IUnitOfWork unitOfWork,
+      ICurrentUser authenticatedUser,
+      INotificacionTurnoServices notificacionTurnoServices) : base(logger, unitOfWork, authenticatedUser)
     {
+      _notificacionTurnoServices = notificacionTurnoServices;
     }
   }
 }
