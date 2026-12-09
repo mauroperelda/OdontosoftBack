@@ -29,6 +29,14 @@ public class WhatsAppOptions
   /// <summary>Nombre de la plantilla aprobada en Meta para el recordatorio.</summary>
   public string PlantillaRecordatorio { get; set; } = "recordatorio_turno";
 
+  /// <summary>
+  /// Si el recordatorio lleva botones de respuesta rápida ("Confirmar" /
+  /// "No puedo"). Sólo si la plantilla de Meta los tiene: hay cuentas de
+  /// WhatsApp Business a las que Meta no les habilita los botones con
+  /// payload, y en ese caso el paciente confirma escribiendo "SI".
+  /// </summary>
+  public bool EnviarBotones { get; set; }
+
   /// <summary>Idioma de la plantilla.</summary>
   public string IdiomaPlantilla { get; set; } = "es_AR";
 

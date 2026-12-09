@@ -30,6 +30,8 @@ public class LogWhatsAppSender : IWhatsAppSender
 
   public string PlantillaRecordatorio => "recordatorio_turno";
 
+  public bool EnviarBotones => false;
+
   public bool EstaConfigurado => true;
 
   public Task<WhatsAppEnvioResult> EnviarAsync(WhatsAppMensaje mensaje, CancellationToken cancellationToken = default)

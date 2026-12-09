@@ -5,7 +5,7 @@ using OdontoSoft.Application.Common;
 namespace OdontoSoft.Application.Services;
 
 /// <summary>
-/// LÛgica de negocio de Turnos. ExtraÌda de TurnoController.
+/// L√≥gica de negocio de Turnos. Extra√≠da de TurnoController.
 /// </summary>
 public interface ITurnoServices
 {
@@ -23,7 +23,12 @@ public interface ITurnoServices
 
   /// <summary>
   /// Valida que no haya conflicto de horario. Devuelve ServiceResult.Fail
-  /// si el profesional ya tiene un turno a esa hora.
+  /// si el profesional ya tiene un turno que se pisa con ese rango horario
+  /// (no s√≥lo si empieza a la misma hora).
   /// </summary>
-  ServiceResult ValidarConflictoHorario(int profesionalId, DateTime horaInicio, int? excludeTurnoId = null);
+  ServiceResult ValidarConflictoHorario(
+    int profesionalId,
+    DateTime horaInicio,
+    DateTime? horaFin = null,
+    int? excludeTurnoId = null);
 }

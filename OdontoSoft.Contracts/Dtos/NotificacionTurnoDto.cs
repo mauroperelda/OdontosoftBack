@@ -30,6 +30,8 @@ namespace OdontoSoft.Contracts.Dtos
       FechaProgramada = n.FechaProgramada;
       FechaEnvio = n.FechaEnvio;
       MessageId = n.MessageId;
+      RespuestaPaciente = n.RespuestaPaciente;
+      ConfirmadoEn = n.ConfirmadoEn;
     }
 
     public int Id { get; set; }
@@ -46,5 +48,11 @@ namespace OdontoSoft.Contracts.Dtos
     public DateTime FechaProgramada { get; set; }
     public DateTime? FechaEnvio { get; set; }
     public string? MessageId { get; set; }
+
+    /// <summary>Qué respondió el paciente (texto o botón apretado).</summary>
+    public string? RespuestaPaciente { get; set; }
+
+    /// <summary>Cuándo respondió el paciente.</summary>
+    public DateTime? ConfirmadoEn { get; set; }
   }
 }

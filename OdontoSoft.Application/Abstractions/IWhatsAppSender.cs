@@ -19,6 +19,28 @@ namespace OdontoSoft.Application.Abstractions
   }
 
   /// <summary>
+  /// Variable de la plantilla. El ORDEN importa: es el mismo en que se
+  /// rellenan los <c>{{1}}</c>, <c>{{2}}</c>… del cuerpo de la plantilla
+  /// en Meta, así que se guarda en una lista y no en un diccionario.
+  /// </summary>
+  public class WhatsAppVariable
+  {
+    /// <summary>Nombre descriptivo (sólo para logs y debug).</summary>
+    public string Nombre { get; set; } = "";
+
+    /// <summary>Valor que se manda.</summary>
+    public string Valor { get; set; } = "";
+
+    public WhatsAppVariable() { }
+
+    public WhatsAppVariable(string nombre, string valor)
+    {
+      Nombre = nombre;
+      Valor = valor;
+    }
+  }
+
+  /// <summary>
   /// Mensaje de WhatsApp saliente. Si <see cref="UsaPlantilla"/> es true se
   /// manda con la plantilla aprobada en Meta (obligatorio fuera de la ventana
   /// de 24 h de atención); si es false se manda texto libre.
@@ -34,8 +56,11 @@ namespace OdontoSoft.Application.Abstractions
     /// <summary>Idioma de la plantilla (ej: es_AR).</summary>
     public string Idioma { get; set; } = "es_AR";
 
-    /// <summary>Variables de la plantilla (body, date_time, ...).</summary>
-    public Dictionary<string, string> Variables { get; set; } = new();
+    /// <summary>
+    /// Variables de la plantilla, en orden. Cada una rellena un placeholder
+    /// del cuerpo: la primera va a {{1}}, la segunda a {{2}}, etc.
+    /// </summary>
+    public List<WhatsAppVariable> Variables { get; set; } = new();
 
     /// <summary>Texto libre (usado por el sender de log y como respaldo).</summary>
     public string? Texto { get; set; }
@@ -48,6 +73,14 @@ namespace OdontoSoft.Application.Abstractions
     /// paciente aprieta uno y la respuesta vuelve al webhook.
     /// </summary>
     public List<WhatsAppBoton> Botones { get; set; } = new();
+
+    /// <summary>
+    /// Formas alternativas del mismo teléfono (ver
+    /// <see cref="Common.TelefonoNormalizer.Variantes"/>). El sender las
+    /// prueba sólo cuando Meta rechaza el destinatario por no estar en la
+    /// lista de prueba (#131030).
+    /// </summary>
+    public List<string> VariantesTelefono { get; set; } = new();
   }
 
   /// <summary>Resultado de un intento de envío.</summary>
@@ -57,11 +90,21 @@ namespace OdontoSoft.Application.Abstractions
     public string? MessageId { get; set; }
     public string? Error { get; set; }
 
+    /// <summary>
+    /// True si el envío no se pudo hacer porque la plantilla todavía no está
+    /// aprobada en Meta. No es un fallo: el aviso queda encolado y se reintenta
+    /// más tarde (cuando Meta la apruebe).
+    /// </summary>
+    public bool PendienteAprobacion { get; set; }
+
     public static WhatsAppEnvioResult Ok(string? messageId = null) =>
       new() { Exitoso = true, MessageId = messageId };
 
     public static WhatsAppEnvioResult Fail(string error) =>
       new() { Exitoso = false, Error = error };
+
+    public static WhatsAppEnvioResult Pendiente(string motivo) =>
+      new() { Exitoso = false, PendienteAprobacion = true, Error = motivo };
   }
 
   /// <summary>
@@ -80,6 +123,15 @@ namespace OdontoSoft.Application.Abstractions
     /// Application sólo lo copia en la fila de la outbox.
     /// </summary>
     string PlantillaRecordatorio { get; }
+
+    /// <summary>
+    /// True si el proveedor manda los botones de confirmación ("Confirmar" /
+    /// "No puedo"). No todas las cuentas de WhatsApp Business pueden usar
+    /// botones de respuesta rápida (Meta lo habilita sólo en algunas), y la
+    /// plantilla tiene que tenerlos: si se mandan botones a una plantilla
+    /// que no los tiene, Meta rechaza el mensaje.
+    /// </summary>
+    bool EnviarBotones { get; }
 
     /// <summary>
     /// False si el proveedor no tiene credenciales cargadas. En ese caso el

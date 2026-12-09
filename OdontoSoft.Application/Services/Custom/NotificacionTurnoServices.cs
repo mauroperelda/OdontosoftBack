@@ -21,6 +21,12 @@ namespace OdontoSoft.Application.Services
     public const string ESTADO_ERROR = "Error";
 
     /// <summary>
+    /// Cada cuánto se reintenta un aviso que quedó esperando que Meta apruebe
+    /// la plantilla (o que falló por una causa que puede revertirse).
+    /// </summary>
+    public const int REINTENTO_MINUTOS = 15;
+
+    /// <summary>
     /// Programa el recordatorio de WhatsApp de 24 h antes del turno.
     /// No manda nada: deja la fila en la outbox y el worker la despacha.
     /// </summary>
@@ -49,7 +55,8 @@ namespace OdontoSoft.Application.Services
       if (programada < DateTime.Now) programada = DateTime.Now;
 
       var nombre = $"{paciente?.Nombre ?? ""} {paciente?.Apellido ?? ""}".Trim();
-      var fechaHora = turno.HoraInicio.ToString("dd/MM/yyyy HH:mm", CultureInfo.InvariantCulture);
+      var fecha = turno.HoraInicio.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+      var hora = turno.HoraInicio.ToString("HH:mm", CultureInfo.InvariantCulture);
       var sede = turno.Ubicacion?.Nombre ?? "el consultorio";
 
       var notificacion = new NotificacionTurno
@@ -62,7 +69,7 @@ namespace OdontoSoft.Application.Services
         // un recordatorio cae fuera de la ventana de 24 h de atención y Meta
         // rechaza el texto libre.
         Plantilla = _whatsAppSender.PlantillaRecordatorio,
-        Mensaje = $"Hola {nombre}, te recordamos tu turno el {fechaHora} en {sede}. Respondé este mensaje para confirmar tu asistencia. Gracias.",
+        Mensaje = $"Hola {nombre}, te recordamos tu turno del {fecha} a las {hora} en {sede}. Respondé SI para confirmar tu asistencia. Gracias.",
         Estado = ESTADO_PENDIENTE,
         Intentos = 0,
         FechaProgramada = programada,
@@ -151,21 +158,52 @@ namespace OdontoSoft.Application.Services
     /// </summary>
     private void Enviar(NotificacionTurno notificacion)
     {
+      // Los datos del mensaje se toman del turno en el momento del envío
+      // (no de lo que quedó guardado al agendar): si el turno se editó
+      // entre medio, el aviso sale con la fecha y la sede de ahora.
+      var turno = _unitOfWork.TurnoRepository.GetByTurnoId(notificacion.TurnoId);
+      var inicio = turno?.HoraInicio ?? notificacion.FechaProgramada.AddHours(24);
+      var nombre = $"{turno?.Paciente?.Nombre ?? ""} {turno?.Paciente?.Apellido ?? ""}".Trim();
+      var fecha = inicio.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+      var hora = inicio.ToString("HH:mm", CultureInfo.InvariantCulture);
+      var sede = turno?.Ubicacion?.Nombre ?? "el consultorio";
+
+      // El texto completo (para el log y para los proveedores que no usan
+      // plantilla). La plantilla de Meta arma el mismo texto con variables
+      // separadas, para no repetir las frases fijas de la plantilla.
+      var texto = $"Hola {nombre}, te recordamos tu turno del {fecha} a las {hora} en {sede}. Respondé SI para confirmar tu asistencia. Gracias.";
+
       var mensaje = new WhatsAppMensaje
       {
         Telefono = notificacion.Telefono,
-        Texto = notificacion.Mensaje,
+        Texto = texto,
         UsaPlantilla = !string.IsNullOrWhiteSpace(notificacion.Plantilla),
         Plantilla = notificacion.Plantilla,
-        Variables = new Dictionary<string, string>
+        // Variables del cuerpo de la plantilla, en orden:
+        //   {{1}} nombre · {{2}} fecha · {{3}} hora · {{4}} sede
+        Variables = new List<WhatsAppVariable>
         {
-          ["mensaje"] = notificacion.Mensaje,
+          new WhatsAppVariable("nombre", nombre),
+          new WhatsAppVariable("fecha", fecha),
+          new WhatsAppVariable("hora", hora),
+          new WhatsAppVariable("sede", sede),
         },
+        // El mismo teléfono en los formatos que Meta reconoce. Sólo se
+        // usan si el primero es rechazado por la lista de destinatarios
+        // de prueba (#131030): Meta guarda los móviles argentinos como
+        // 54 + área + 15 + local, no con el 9.
+        VariantesTelefono = TelefonoNormalizer.Variantes(notificacion.Telefono).ToList(),
       };
 
+      // Lo que queda guardado es lo que se mandó (así el front muestra
+      // exactamente lo que el paciente recibió).
+      notificacion.Mensaje = texto;
+
       // Con plantilla: el recordatorio lleva los botones para que el
-      // paciente confirme sin escribir.
-      if (mensaje.UsaPlantilla)
+      // paciente confirme sin escribir. Sólo si el provider los habilita
+      // (no todas las cuentas de Meta pueden usar botones con payload, y
+      // la plantilla tiene que tenerlos).
+      if (mensaje.UsaPlantilla && _whatsAppSender.EnviarBotones)
         mensaje.Botones = BotonesConfirmacion;
 
       notificacion.Intentos += 1;
@@ -173,6 +211,20 @@ namespace OdontoSoft.Application.Services
       try
       {
         var resultado = _whatsAppSender.EnviarAsync(mensaje).GetAwaiter().GetResult();
+
+        if (resultado.PendienteAprobacion)
+        {
+          // La plantilla de Meta todavía no está aprobada: el aviso no se
+          // pierde, queda encolado y el worker lo reintenta en unos minutos.
+          notificacion.Estado = ESTADO_PENDIENTE;
+          notificacion.UltimoError = resultado.Error;
+          notificacion.FechaProgramada = DateTime.Now.AddMinutes(REINTENTO_MINUTOS);
+          _logger.LogWarning(
+            "WhatsApp: no se pudo enviar el aviso {Id} porque la plantilla aún no está aprobada. Se reintenta en {Minutos} minutos.",
+            notificacion.Id, REINTENTO_MINUTOS);
+          return;
+        }
+
         if (resultado.Exitoso)
         {
           notificacion.Estado = ESTADO_ENVIADO;
@@ -225,10 +277,11 @@ namespace OdontoSoft.Application.Services
       if (string.IsNullOrEmpty(normalized))
         return WhatsAppRespuestaResult.Desconocido("Número de teléfono inválido.");
 
-      // El paciente puede tener el celular en cualquier formato: buscamos por
-      // los últimos dígitos del local y comparamos la forma normalizada.
-      var ultimos = TelefonoNormalizer.UltimosDigitos(normalized);
-      var paciente = _unitOfWork.PacienteRepository.GetByCelular(ultimos);
+      // El paciente puede tener el celular en cualquier formato y Meta
+      // manda el número en el formato legado (54 + área + 15 + local):
+      // comparamos el número local de los dos lados.
+      var local = TelefonoNormalizer.Local(normalized);
+      var paciente = _unitOfWork.PacienteRepository.GetByCelular(local);
       if (paciente == null)
       {
         _logger.LogWarning("WhatsApp: mensaje de {Telefono} sin paciente asociado.", normalized);

@@ -407,13 +407,14 @@ El proveedor se elige por configuración (sección `WhatsApp` del
 
 | Clave                   | Para qué                                                     |
 | ----------------------- | ------------------------------------------------------------ |
-| `Provider`              | `Meta` (Cloud API) o `Log` (sólo log, no manda)               |
+| `Provider`              | `Meta` (Cloud API), `Fake` (simula el envío) o `Log` (sólo log, no manda) |
 | `Enabled`               | Interruptor general                                           |
 | `PhoneNumberId`         | Id del número en Meta                                         |
 | `AccessToken`           | Token de la WABA                                               |
 | `GraphVersion`          | Versión de la Graph API (`v21.0`)                            |
 | `PlantillaRecordatorio` | Nombre de la plantilla aprobada en Meta                       |
 | `IdiomaPlantilla`       | `es_AR`                                                       |
+| `EnviarBotones`         | Mandar los botones de confirmación (sólo si la plantilla los tiene) |
 | `VerifyToken`           | Token con el que Meta valida el webhook (GET de verificación)  |
 | `AppSecret`             | App Secret de la app: valida la firma de los webhooks         |
 
@@ -424,12 +425,65 @@ reintentar cuando se cargan las credenciales).
 Dos cosas de la Cloud API que conviene tener presentes:
 
 - **La plantilla es obligatoria** fuera de la ventana de 24 h de atención (un
-  recordatorio cae casi siempre afuera), y Meta tiene que aprobarla. La
-  plantilla en Meta debe tener un solo placeholder (`{{1}}`): el sender manda
-  el texto completo como un único parámetro de cuerpo.
+  recordatorio cae casi siempre afuera), y Meta tiene que aprobarla.
 - El teléfono se normaliza a E.164 con `TelefonoNormalizer.NormalizarWhatsApp`
   (`11 3333-4444` → `5491133334444`, también acepta `011`, `+54 9` y el
   prefijo móvil legado `15`).
+- **El formato del número es el detalle que más hace tropezar.** Meta no
+  compara el destinatario por su número "real" sino por la cadena que tiene
+  guardada, y para los móviles argentinos guarda una forma distinta a la
+  estándar: `54` + área + `15` + local (`54353154256739`), no `54` + `9` +
+  área + local (`5493534256739`). Con una cuenta de prueba, mandar el
+  formato E.164 estándar da `#131030 Recipient phone number not in allowed
+  list` aunque el número esté en la lista.
+  Por eso `TelefonoNormalizer.Variantes` arma las formas equivalentes del
+  mismo número y `MetaWhatsAppSender` las prueba **sólo** cuando Meta
+  rechaza con `#131030` (cualquier otro error no se reintenta). En producción
+  (negocio verificado, sin lista de prueba) el primer intento siempre alcanza.
+- **El teléfono entrante se compara por su número local**, no por el E.164:
+  `TelefonoNormalizer.Local` saca código de país, código de área, el `9` del
+  móvil y el `15` legado, así que el `54353154256739` que manda Meta
+  empareja con el `3534256739` que tiene cargado el paciente
+  (`PacienteRepository.GetByCelular`).
+- Los avisos de WhatsApp cuelgan del turno y del paciente con FK **en
+  cascada**: borrar un turno borra también sus avisos (si no, el `RESTRICT`
+  global de la base impediría borrar el turno).
+- `EnviarBotones` queda en `false` si la cuenta no puede usar respuestas
+  rápidas (Meta las habilita sólo en algunas cuentas) o si la plantilla no
+  tiene los botones: mandar botones a una plantilla que no los tiene
+  hace que Meta rechace el mensaje. Sin botones, el paciente confirma
+  escribiendo "SI".
+
+#### Cómo tiene que estar armado el cuerpo de la plantilla
+
+El recordatorio se arma con **cuatro variables**, en este orden:
+
+| Placeholder | Contenido                                     | Ejemplo                          |
+| ----------- | --------------------------------------------- | -------------------------------- |
+| `{{1}}`     | nombre y apellido del paciente                | `Mauro David Perelda`            |
+| `{{2}}`     | fecha del turno                                | `08/12/2026`                     |
+| `{{3}}`     | hora de inicio                                 | `10:00`                          |
+| `{{4}}`     | sede                                           | `Vitalia - Centro Integral de Salud` |
+
+El cuerpo de la plantilla en Meta debería ser:
+
+```
+Hola {{1}}. Te recordamos tu turno del {{2}} a las {{3}} en {{4}}.
+Respondé este mensaje para confirmar tu asistencia. ¡Gracias!
+```
+
+**No pongas el mensaje completo dentro de `{{1}}`**: si la plantilla ya dice
+"Hola {{1}}. Te recordamos tu turno..." y la app manda la frase entera en
+`{{1}}`, el paciente recibe el texto repetido dos veces.
+
+La app es tolerante con esto: si la plantilla tiene **un solo** placeholder y
+la app manda cuatro, Meta responde `#132000 Number of parameters does not
+match` y el sender reintenta mandando el texto completo en una sola variable
+(así el recordatorio sale igual, sólo que con el texto repetido hasta que la
+plantilla se actualice).
+
+Las variables van en una **lista** (`WhatsAppMensaje.Variables`), no en un
+diccionario: el orden es parte del contrato con la plantilla.
 
 ### Confirmación del turno desde el WhatsApp
 
@@ -439,6 +493,8 @@ se confirma solo.
 - El recordatorio sale con dos **botones de respuesta rápida** ("Confirmar" /
   "No puedo"), cuyos *payloads* son `confirmar` y `reagendar`. La plantilla en
   Meta tiene que tener esos botones (el API sólo manda el payload de cada uno).
+  Si la cuenta no los habilita, van con `WhatsApp:EnviarBotones = false` y el
+  paciente confirma escribiendo "SI".
 - Cuando el paciente responde, **Meta avisa por webhook**:
   `POST /api/whatsapp/webhook` (`WhatsAppWebhookController`). El endpoint es
   `[AllowAnonymous]` (Meta no manda nuestro JWT) y se protege validando la
@@ -447,9 +503,9 @@ se confirma solo.
   turnos a nombre de un paciente.
 - El webhook entiende las dos formas de respuesta: el **botón**
   (`interactive.button_reply.id`) y el **texto** ("SI", "confirmo", "NO",
-  "reagendar"...). Conoce al paciente por el teléfono (comparando la forma
-  normalizada) y le aplica el cambio al turno pendiente más próximo:
-  `Confirmado` o `Cancelado`.
+  "reagendar"...). Conoce al paciente por el teléfono (comparando el
+  **número local**, ver `TelefonoNormalizer.Local`) y le aplica el cambio al
+  turno pendiente más próximo: `Confirmado` o `Cancelado`.
 - Después le **responde al paciente** con texto libre (se puede porque su
   respuesta abrió la ventana de 24 h de atención).
 - Queda la traza: `notificacion_turno.respuesta_paciente` y `confirmado_en`, y
@@ -459,6 +515,76 @@ En Meta, el webhook se configuran en **Business Settings → Webhooks**:
 callback URL = `https://tu-dominio/api/whatsapp/webhook`, verify token = el de
 `WhatsApp:VerifyToken`, y suscribirse al campo `messages` (y `message_template_status_update`
 si querés enterarte de las aprobaciones).
+
+### Diagnóstico rápido (`scripts/check-whatsapp.js`)
+
+La integración con Meta se rompe por lados que no son código (el token
+caduca, el número de prueba se desregistra, la plantilla queda `PENDING`, la
+lista de destinatarios de prueba se vacía). El script chequea todo de una:
+
+```bash
+cd OdontoSoftBack
+WA_APP_ID=<app id> WA_APP_SECRET=<app secret> \
+WA_WABA_ID=<waba id> WA_TEST_RECIPIENT=5493534256739 \
+node scripts/check-whatsapp.js
+```
+
+Imprime el estado del token, del número, de la WABA, del webhook, de las
+plantillas y prueba un envío real (sin imprimir el token ni el app secret).
+Si el envío falla con `#131030`, el problema es la lista de destinatarios de
+prueba: **sólo se puede cargar desde el panel** (Step 1: Try it out → Recipient
+→ Add phone number → verificar con el código), y se vacía cada vez que se
+regenera el token.
+
+### Conflictos de horario y sobreturnos
+
+Al agendar o editar un turno, `TurnoServices.ValidarConflictoHorario` revisa
+que el profesional **no tenga otro turno en ese rango horario**. La regla mira
+el **solapamiento**, no sólo la hora exacta de inicio: un turno de 10:00 a
+11:00 se choca con uno de 10:30 a 11:30 del mismo profesional (el paciente no
+puede estar en los dos lados a la vez). El error vuelve en el campo
+`HoraInicio`:
+
+```
+El profesional ya tiene un turno de 17:00 a 17:30 en ese horario.
+```
+
+Un **sobreturno** (`EsSobreturno = true`) saltea esa validación: es
+justamente para lo que existe. En la agenda se muestra **debajo** del turno
+del mismo profesional al que le hace sitio, con su chip "Sobreturno".
+
+Si el turno se crea sin estado, el back le pone **"Pendiente"**: lo
+confirma el paciente respondiendo el recordatorio de WhatsApp.
+
+### Quién puede elegir el profesional del turno
+
+Los roles llegan en el claim **"Rol"** del JWT (códigos en `RoleCodes`:
+`admin`, `profesional`, `recepcionista`; `ICurrentUser.HasRole` los lee).
+
+- **Administrador** y **recepción** pueden asignar el turno a cualquier
+  profesional.
+- Un **profesional** agenda **para sí mismo**: el front esconde el select y el
+  back lo fuerza en `TurnoServices` (`ForzarProfesionalPropio`), así que un
+  request con otro `ProfesionalId` no cambia nada. Al **editar**, un
+  profesional sólo puede tocar sus propios turnos (si el turno es de otro,
+  la API responde "Sólo podés modificar tus propios turnos.").
+
+El profesional del usuario se resuelve por `profesional.usuario_id` (columna
+única que linkea el profesional con el usuario de la base de identidad).
+
+### Estados de turno
+
+La agenda maneja **tres estados**: `Pendiente`, `Confirmado` y `Cancelado`
+(los colors son los de la tabla `estado_turno`). Los estados `Ausente`,
+`Realizado` y `En curso` **se borraron de la base** con la migración
+`20261209140642_RemoveEstadosAusenteRealizadoEnCurso` (la de `Down` los
+vuelve a insertar). Antes de borrarlos, los turnos que los usaban pasan a
+"Pendiente", así que nunca queda un turno apuntando a un estado inexistente.
+
+El modal de turnos **no manda ni el estado ni el tratamiento** (ya no los
+pregunta). Para que una edición no borre el estado que tenía el turno,
+`TurnoServices.Update` **conserva** `EstadoTurnoId` y `TratamientoId` cuando
+el request no los trae.
 
 ### Características transversales
 

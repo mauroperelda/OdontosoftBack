@@ -43,6 +43,8 @@ public class MetaWhatsAppSender : IWhatsAppSender
 
   public string PlantillaRecordatorio => _options.PlantillaRecordatorio;
 
+  public bool EnviarBotones => _options.EnviarBotones;
+
   public bool EstaConfigurado => _options.EstaConfigurado;
 
   public async Task<WhatsAppEnvioResult> EnviarAsync(WhatsAppMensaje mensaje, CancellationToken cancellationToken = default)
@@ -53,10 +55,98 @@ public class MetaWhatsAppSender : IWhatsAppSender
     if (string.IsNullOrWhiteSpace(mensaje.Telefono))
       return WhatsAppEnvioResult.Fail("El mensaje no tiene número de destinatario.");
 
+    // El número principal y sus variantes (mismo teléfono, otro formato).
+    var intentos = new List<string> { mensaje.Telefono };
+    foreach (var variante in mensaje.VariantesTelefono)
+      if (!intentos.Contains(variante)) intentos.Add(variante);
+
+    string? ultimoError = null;
+
+    foreach (var numero in intentos)
+    {
+      var resultado = await EnviarA(mensaje, numero, cancellationToken);
+
+      // La plantilla todavía no está aprobada en Meta (#132001). No es un
+      // fallo del envío: el aviso queda encolado para reintentarse.
+      if (!resultado.Exitoso && EsPlantillaSinAprobar(resultado.Error))
+      {
+        _logger.LogWarning(
+          "WhatsApp: la plantilla todavía no está aprobada en Meta ({Error}). Se reintenta más tarde.",
+          resultado.Error);
+        return WhatsAppEnvioResult.Pendiente(resultado.Error ?? "Plantilla pendiente de aprobación.");
+      }
+
+      // La plantilla en Meta puede tener un solo placeholder ({{1}}) en
+      // lugar de uno por variable. En ese caso Meta rechaza el envío con
+      // "parameter count does not match": reintentamos mandando todo el
+      // texto en una sola variable, que es lo que espera esa plantilla.
+      if (!resultado.Exitoso && mensaje.UsaPlantilla && mensaje.Variables.Count > 1
+          && EsErrorDeCantidadDeVariables(resultado.Error))
+      {
+        _logger.LogWarning(
+          "WhatsApp: la plantilla no acepta {Cantidad} variables; se reintenta con una sola.",
+          mensaje.Variables.Count);
+        resultado = await EnviarA(mensaje, numero, cancellationToken, unaVariable: true);
+      }
+
+      if (resultado.Exitoso)
+      {
+        if (numero != mensaje.Telefono)
+        {
+          _logger.LogInformation(
+            "WhatsApp: el número {Principal} fue rechazado por la lista de prueba; el envío funcionó con {Variante}.",
+            mensaje.Telefono, numero);
+        }
+        return resultado;
+      }
+
+      ultimoError = resultado.Error;
+
+      // Sólo reintentamos con otra variante si el problema es la lista de
+      // destinatarios de prueba (formato del número), no cualquier otro.
+      if (resultado.Error == null || !resultado.Error.Contains("131030"))
+        return resultado;
+    }
+
+    return WhatsAppEnvioResult.Fail(ultimoError ?? "No se pudo enviar el mensaje.");
+  }
+
+  /// <summary>
+  /// True si el error de Meta es el de "la cantidad de variables no coincide
+  /// con la de la plantilla" (#132000).
+  /// </summary>
+  private static bool EsErrorDeCantidadDeVariables(string? error)
+  {
+    if (string.IsNullOrEmpty(error)) return false;
+    return error.Contains("132000")
+      || error.Contains("does not match")
+      || error.Contains("parameter count");
+  }
+
+  /// <summary>
+  /// True si la plantilla todavía no está aprobada en Meta. Meta responde
+  /// #132001 ("Template name does not exist in the translation") mientras la
+  /// plantilla está en revisión.
+  /// </summary>
+  private static bool EsPlantillaSinAprobar(string? error)
+  {
+    if (string.IsNullOrEmpty(error)) return false;
+    return error.Contains("132001")
+      || error.Contains("does not exist in the translation")
+      || error.Contains("not approved");
+  }
+
+  /// <summary>Un envío contra la Graph API, a un número puntual.</summary>
+  private async Task<WhatsAppEnvioResult> EnviarA(
+    WhatsAppMensaje mensaje,
+    string numero,
+    CancellationToken cancellationToken,
+    bool unaVariable = false)
+  {
     var url = $"https://graph.facebook.com/{_options.GraphVersion}/{_options.PhoneNumberId}/messages";
     var payload = mensaje.UsaPlantilla && !string.IsNullOrWhiteSpace(mensaje.Plantilla)
-      ? ConstruirPayloadPlantilla(mensaje)
-      : ConstruirPayloadTexto(mensaje);
+      ? ConstruirPayloadPlantilla(mensaje, numero, unaVariable)
+      : ConstruirPayloadTexto(mensaje, numero);
 
     try
     {
@@ -71,7 +161,7 @@ public class MetaWhatsAppSender : IWhatsAppSender
 
       if (!response.IsSuccessStatusCode)
       {
-        _logger.LogWarning("Meta rechazó el mensaje: {Status} {Body}", (int)response.StatusCode, body);
+        _logger.LogWarning("Meta rechazó el mensaje a {Numero}: {Status} {Body}", numero, (int)response.StatusCode, body);
         return WhatsAppEnvioResult.Fail($"Meta devolvió {(int)response.StatusCode}: {ExtraerError(body)}");
       }
 
@@ -84,13 +174,23 @@ public class MetaWhatsAppSender : IWhatsAppSender
     }
   }
 
-  private static object ConstruirPayloadPlantilla(WhatsAppMensaje mensaje)
+  private static object ConstruirPayloadPlantilla(
+    WhatsAppMensaje mensaje,
+    string numero,
+    bool unaVariable = false)
   {
     var parametros = new List<object>();
-    if (mensaje.Variables.Count > 0)
+    if (unaVariable)
     {
-      foreach (var variable in mensaje.Variables.Values)
-        parametros.Add(new { type = "text", text = variable });
+      // Plantilla de un solo placeholder: va todo el texto en una variable.
+      parametros.Add(new { type = "text", text = mensaje.Texto ?? "" });
+    }
+    else if (mensaje.Variables.Count > 0)
+    {
+      // Las variables van en orden: la primera rellena {{1}}, la segunda
+      // {{2}}, etc. (el orden es el de la plantilla en Meta).
+      foreach (var variable in mensaje.Variables)
+        parametros.Add(new { type = "text", text = variable.Valor });
     }
     else
     {
@@ -124,7 +224,7 @@ public class MetaWhatsAppSender : IWhatsAppSender
     {
       messaging_product = "whatsapp",
       recipient_type = "individual",
-      to = mensaje.Telefono,
+      to = numero,
       type = "template",
       template = new
       {
@@ -135,13 +235,13 @@ public class MetaWhatsAppSender : IWhatsAppSender
     };
   }
 
-  private static object ConstruirPayloadTexto(WhatsAppMensaje mensaje)
+  private static object ConstruirPayloadTexto(WhatsAppMensaje mensaje, string numero)
   {
     return new
     {
       messaging_product = "whatsapp",
       recipient_type = "individual",
-      to = mensaje.Telefono,
+      to = numero,
       type = "text",
       text = new { body = mensaje.Texto ?? "" },
     };

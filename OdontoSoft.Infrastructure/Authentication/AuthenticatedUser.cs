@@ -64,4 +64,19 @@ public class AuthenticatedUser : ICurrentUser
       GetClaimValueAsBoolean(PermissionCodes.SUPERUSER_CODE);
 
   public bool HasPermission(string permissionCode) => GetClaimRole(permissionCode);
+
+  /// <summary>
+  /// Los roles llegan en el claim "Rol" del JWT (códigos: admin, profesional,
+  /// recepcionista). El claim no se mapea a ClaimTypes.Role, así que se
+  /// busca por su nombre literal.
+  /// </summary>
+  public bool HasRole(string roleCode)
+  {
+    if (string.IsNullOrWhiteSpace(roleCode)) return false;
+    var context = GetContext();
+    if (context == null) return false;
+    return context.User.Claims.Any(r =>
+      (r.Type == "Rol" || r.Type == ClaimTypes.Role) &&
+      string.Equals(r.Value, roleCode, StringComparison.OrdinalIgnoreCase));
+  }
 }

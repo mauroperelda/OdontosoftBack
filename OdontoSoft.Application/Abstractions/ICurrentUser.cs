@@ -13,4 +13,10 @@ public interface ICurrentUser
   bool IsAdministrator { get; }
   bool IsSuperUser { get; }
   bool HasPermission(string permissionCode);
+
+  /// <summary>
+  /// ¿El usuario actual tiene el rol indicado? Los roles llegan en el claim
+  /// "Rol" del JWT con estos códigos (ver <see cref="RoleCodes"/>).
+  /// </summary>
+  bool HasRole(string roleCode);
 }

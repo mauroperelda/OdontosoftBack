@@ -60,6 +60,22 @@ namespace OdontoSoft.Infrastructure.DAL
         .IsUnique()
         .HasDatabaseName("ux_profesional_usuario_id");
 
+      // Los avisos de WhatsApp (outbox) cuelgan del turno y del paciente.
+      // Con el Restrict global, borrar un turno que tenga un recordatorio
+      // programado falla por FK: los avisos se borran en cascada con el
+      // turno (o con el paciente) al que pertenecen.
+      modelBuilder.Entity<NotificacionTurno>()
+        .HasOne(n => n.Turno)
+        .WithMany(t => t.Notificaciones)
+        .HasForeignKey(n => n.TurnoId)
+        .OnDelete(DeleteBehavior.Cascade);
+
+      modelBuilder.Entity<NotificacionTurno>()
+        .HasOne(n => n.Paciente)
+        .WithMany()
+        .HasForeignKey(n => n.PacienteId)
+        .OnDelete(DeleteBehavior.Cascade);
+
       // Las grillas de la anamnesis (antecedentes médicos, otros antecedentes,
       // síntomas, examen clínico) se guardan como jsonb: una columna por
       // grilla en vez de 40 columnas booleanas.

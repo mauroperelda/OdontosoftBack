@@ -1499,14 +1499,14 @@ namespace OdontoSoft.Infrastructure.Migrations
                     b.HasOne("OdontoSoft.Domain.Models.Paciente", "Paciente")
                         .WithMany()
                         .HasForeignKey("PacienteId")
-                        .OnDelete(DeleteBehavior.Restrict)
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_notificacion_turno_paciente_paciente_id");
 
                     b.HasOne("OdontoSoft.Domain.Models.Turno", "Turno")
-                        .WithMany()
+                        .WithMany("Notificaciones")
                         .HasForeignKey("TurnoId")
-                        .OnDelete(DeleteBehavior.Restrict)
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_notificacion_turno_turno_turno_id");
 
@@ -1742,6 +1742,11 @@ namespace OdontoSoft.Infrastructure.Migrations
             modelBuilder.Entity("OdontoSoft.Domain.Models.Tratamiento", b =>
                 {
                     b.Navigation("Precios");
+                });
+
+            modelBuilder.Entity("OdontoSoft.Domain.Models.Turno", b =>
+                {
+                    b.Navigation("Notificaciones");
                 });
 
             modelBuilder.Entity("OdontoSoft.Domain.Models.Ubicacion", b =>

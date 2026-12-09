@@ -45,7 +45,7 @@ namespace OdontoSoft.Infrastructure.Repository
 
     public Turno GetByTurnoId(int id)
     {
-      return All().Include(x => x.Paciente).Include(x => x.Profesional).Include(x => x.Tratamiento).Include(x => x.EstadoTurno).FirstOrDefault(x => x.Id == id);
+      return All().Include(x => x.Paciente).Include(x => x.Profesional).Include(x => x.Tratamiento).Include(x => x.EstadoTurno).Include(x => x.Ubicacion).FirstOrDefault(x => x.Id == id);
     }
     public IQueryable<Turno> GetAll()
     {
@@ -62,6 +62,18 @@ namespace OdontoSoft.Infrastructure.Repository
     public Turno GetByProfesionalByHoraInicio(int profesionalId, DateTime? horaInicio)
     {
       return All().FirstOrDefault(x => x.ProfesionalId == profesionalId && x.HoraInicio == horaInicio);
+    }
+
+    /// <summary>
+    /// Turnos de un profesional en una fecha. Sirve para detectar el
+    /// solapamiento de horarios al agendar (no sólo la hora exacta).
+    /// </summary>
+    public List<Turno> GetByProfesionalEnFecha(int profesionalId, DateTime fecha)
+    {
+      return All()
+        .Where(x => x.ProfesionalId == profesionalId && x.HoraInicio.Date == fecha.Date)
+        .OrderBy(x => x.HoraInicio)
+        .ToList();
     }
 
     /// <summary>

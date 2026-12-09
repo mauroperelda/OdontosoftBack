@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using OdontoSoft.Application.Abstractions;
 using OdontoSoft.Application.Abstractions.Persistence;
+using OdontoSoft.Application.Common;
 using OdontoSoft.Application.Services;
 using OdontoSoft.Domain.Models;
 using System;
@@ -60,6 +61,32 @@ public class NotificacionTurnoServicesTests
   public void NormalizarWhatsApp_SinTelefono_DevuelveVacio(string? entrada)
   {
     NotificacionTurnoServices.NormalizarWhatsApp(entrada).Should().BeEmpty();
+  }
+
+  [Theory]
+  // El número local es la clave con la que se empareja el WhatsApp entrante
+  // con el celular cargado: los dos lados pueden tener formatos distintos.
+  [InlineData("3534 25-6739", "3534256739")]
+  [InlineData("0353 15 425-6739", "3534256739")]
+  [InlineData("5493534256739", "3534256739")]
+  [InlineData("54353154256739", "3534256739")]  // formato legado de Meta
+  [InlineData("+54 9 353 425-6739", "3534256739")]
+  [InlineData("11 3333-4444", "1133334444")]
+  [InlineData("011 15 3333-4444", "1133334444")]
+  [InlineData("5491133334444", "1133334444")]
+  [InlineData("54111533334444", "1133334444")]  // legado de Meta en CABA
+  public void Local_ConDistintosFormatos_DevuelveElNumeroLocal(string entrada, string esperado)
+  {
+    TelefonoNormalizer.Local(entrada).Should().Be(esperado);
+  }
+
+  [Theory]
+  [InlineData(null)]
+  [InlineData("")]
+  [InlineData("sin numeros")]
+  public void Local_SinTelefono_DevuelveVacio(string? entrada)
+  {
+    TelefonoNormalizer.Local(entrada).Should().BeEmpty();
   }
 
   [Fact]

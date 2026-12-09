@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using OdontoSoft.Application.Abstractions.Persistence;
 using OdontoSoft.Application.Services;
 using OdontoSoft.Contracts.Dtos;
 using OdontoSoft.Infrastructure.Http;
@@ -19,10 +20,14 @@ namespace OdontoSoft.API.Controllers
   public class NotificacionController : ControllerBase
   {
     private readonly INotificacionTurnoServices _notificacionTurnoServices;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public NotificacionController(INotificacionTurnoServices notificacionTurnoServices)
+    public NotificacionController(
+      INotificacionTurnoServices notificacionTurnoServices,
+      IUnitOfWork unitOfWork)
     {
       _notificacionTurnoServices = notificacionTurnoServices;
+      _unitOfWork = unitOfWork;
     }
 
     // GET api/notificacion/GetByTurno/5
@@ -42,7 +47,15 @@ namespace OdontoSoft.API.Controllers
     {
       var result = _notificacionTurnoServices.Reintentar(id);
       if (!result.IsSuccess) return ApiErrorResponse.BadRequest(result.Error ?? "No se pudo enviar la notificación.");
-      return Ok(new { message = "Notificación enviada." });
+
+      // Si el aviso quedó encolado (por ejemplo, porque la plantilla de Meta
+      // todavía no está aprobada) no se envió: el worker lo reintenta solo.
+      var notificacion = _unitOfWork.NotificacionTurnoRepository.GetById(id);
+      var mensaje = notificacion?.Estado == "Enviado"
+        ? "Notificación enviada."
+        : "La notificación quedó encolada: se reintentará automáticamente.";
+
+      return Ok(new { message = mensaje });
     }
   }
 }

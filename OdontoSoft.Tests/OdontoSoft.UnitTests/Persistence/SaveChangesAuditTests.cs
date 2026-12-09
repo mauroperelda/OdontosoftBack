@@ -139,5 +139,6 @@ public class SaveChangesAuditTests
     public bool IsAdministrator { get; init; }
     public bool IsSuperUser { get; init; }
     public bool HasPermission(string permissionCode) => false;
+    public bool HasRole(string roleCode) => false;
   }
 }

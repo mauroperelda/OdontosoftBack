@@ -165,5 +165,6 @@ public class GenericRepositoryTests
     public bool IsAdministrator => false;
     public bool IsSuperUser => false;
     public bool HasPermission(string permissionCode) => false;
+    public bool HasRole(string roleCode) => false;
   }
 }

@@ -47,21 +47,31 @@ namespace OdontoSoft.Infrastructure.Repository
     /// <summary>
     /// Busca al paciente por su celular. El número puede estar cargado en
     /// cualquier formato ("11 3333-4444", "+54 9 11 3333-4444", ...), así que
-    /// primero filtramos los que contienen los dígitos buscados y después
-    /// comparamos la forma normalizada (E.164).
+    /// se compara el número local (sin código de país ni de área) de los dos
+    /// lados. Sirve para emparejar un WhatsApp entrante, que Meta manda en
+    /// el formato legado (54 + área + 15 + local), con el celular cargado.
     /// </summary>
     public Paciente? GetByCelular(string digitos)
     {
       if (string.IsNullOrWhiteSpace(digitos)) return null;
 
+      var local = new string(digitos.Where(char.IsDigit).ToArray());
+      if (local.Length == 0) return null;
+
       var candidatos = All()
-        .Where(p => p.Celular != null && p.Celular.Contains(digitos))
+        .Where(p => p.Celular != null)
         .ToList();
 
       return candidatos.FirstOrDefault(p =>
-        OdontoSoft.Application.Common.TelefonoNormalizer
-          .NormalizarWhatsApp(p.Celular)
-          .EndsWith(digitos));
+      {
+        var localPaciente = OdontoSoft.Application.Common.TelefonoNormalizer.Local(p.Celular);
+        if (localPaciente.Length == 0) return false;
+        if (localPaciente == local) return true;
+
+        // El celular cargado puede tener menos dígitos (p. ej. sin área):
+        // en ese caso se acepta que uno termine con el otro.
+        return localPaciente.EndsWith(local) || local.EndsWith(localPaciente);
+      });
     }
 
   }

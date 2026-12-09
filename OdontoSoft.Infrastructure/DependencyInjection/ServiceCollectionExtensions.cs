@@ -118,6 +118,11 @@ public static class ServiceCollectionExtensions
         return new MetaWhatsAppSender(http, opts, loggerFactory.CreateLogger<MetaWhatsAppSender>());
       }
 
+      // Modo simulación: para developing sin una cuenta de Meta habilitada.
+      // Deja la notificación en "Enviado" pero no manda nada de verdad.
+      if (string.Equals(opts.Provider, "Fake", StringComparison.OrdinalIgnoreCase))
+        return new FakeWhatsAppSender(loggerFactory.CreateLogger<FakeWhatsAppSender>());
+
       return new LogWhatsAppSender(loggerFactory.CreateLogger<LogWhatsAppSender>());
     });
 

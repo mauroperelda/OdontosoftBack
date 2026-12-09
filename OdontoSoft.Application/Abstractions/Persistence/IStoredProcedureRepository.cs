@@ -72,6 +72,12 @@ public interface ITurnoRepository
   Turno GetByTurnoId(int id);
 
   /// <summary>
+  /// Turnos de un profesional en una fecha (para detectar el solapamiento
+  /// de horarios al agendar).
+  /// </summary>
+  List<Turno> GetByProfesionalEnFecha(int profesionalId, DateTime fecha);
+
+  /// <summary>
   /// El turno más próximo del paciente a partir de una fecha (el que se
   /// confirma cuando el paciente responde al recordatorio por WhatsApp).
   /// </summary>
